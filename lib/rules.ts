@@ -211,6 +211,7 @@ export function reduceGame(game: Game, event: GameEvent): Game {
         Math.abs(total - Math.round(total)) < 1e-8 ? Math.round(total) : total);
       return {
         ...game, minute, grace: game.grace - event.seconds < 1e-8 ? 0 : game.grace - event.seconds,
+        feedback: minute >= settings.openMinute && game.feedback?.text === bua.early ? null : game.feedback,
         ending: minute >= settings.closeMinute ? "clock" : null,
       };
     }

@@ -125,10 +125,14 @@ function person(c: Brush, x: number, y: number, title: string, color: string, me
 
 export function draw(c: Brush, floor: HTMLCanvasElement, h: Hall, game: Game) {
   c.drawImage(floor, 0, 0);
+  if (h.cooldown > 0) {
+    box(c, 7, 524, 150, 32, 6, ink);
+    label(c, "KNOCK!  " + Math.ceil(h.cooldown) + "s", 82, 540, 16, cream);
+  }
   const protectedNow = game.grace > 0 || inside(h.player, washroom);
   if (!game.passedBua) {
     for (const g of h.guests) {
-      if (game.met.includes(g.who) || h.pursuing === g) continue;
+      if (game.met.includes(g.who) || h.pursuing === g || h.search?.guest === g || h.returning === g) continue;
       c.beginPath();
       c.moveTo(g.x, g.y);
       for (let i = -36; i <= 36; i++) {
@@ -151,7 +155,7 @@ export function draw(c: Brush, floor: HTMLCanvasElement, h: Hall, game: Game) {
   for (const g of h.guests) {
     const r = relatives[g.who];
     person(c, g.x, g.y, r.name, r.color, game.met.includes(g.who));
-    if (h.pursuing === g) {
+    if (h.pursuing === g || h.search?.guest === g) {
       dot(c, g.x + 19, g.y - 18, 11, gold);
       label(c, "!", g.x + 19, g.y - 17, 18, ink);
     }

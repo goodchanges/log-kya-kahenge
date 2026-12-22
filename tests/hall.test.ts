@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { advance, inside, newHall, route, sees, tables, walkable, washroom } from "../lib/hall";
-import { order } from "../lib/relatives";
-import { newGame, reduceGame, settings } from "../lib/rules";
+import { order, scripts } from "../lib/relatives";
+import { newGame, reduceGame, settings, type Game } from "../lib/rules";
 
 const none = { x: 0, y: 0 };
 const alone = () => ({ ...newGame(), met: [...order] });
@@ -82,7 +82,131 @@ it.each([246, 300, 354])("guards the food at y=%i even during grace", y => {
   const h = newHall();
   h.player = { x: 740, y };
   h.path = route(h.player, { x: 900, y });
-  const g = advance(h, { ...alone(), grace: 3 }, none, 0.25);
+  const g = advance(h, { ...alone(), minute: settings.openMinute, grace: 3 }, none, 0.25);
   expect(g.active?.who).toBe("bua");
   expect(g.ending).toBeNull();
+});
+
+function afterSharma(tactic: "honest" | "lie" | "phone"): Game {
+  const talking = reduceGame(newGame(), { type: "start", who: "sharma" });
+  if (tactic === "phone") return reduceGame(talking, { type: "phone" });
+  return reduceGame(talking, { type: "reply", reply: scripts.job.options.find(r => r.tactic === tactic)! });
+}
+
+it.each(["lie", "phone"] as const)("starts one search after grace following a %s, then catches the player", tactic => {
+  const h = newHall();
+  let game = advance(h, afterSharma(tactic), none, 2.99);
+  expect(h.search).toBeNull();
+  game = advance(h, game, none, 0.02);
+  expect(h.search?.guest.who).toBe("verma");
+  expect(h.pursuing).toBeNull();
+  expect(settings.searchSpeed).toBeLessThan(settings.playerSpeed);
+  game = advance(h, game, none, 6);
+  expect(game.active?.who).toBe("verma");
+  expect(game.active?.heard).toBe(game.rumours[0].rumour);
+  expect(h.search).toBeNull();
+});
+
+it("chooses the nearest remaining guest at grace expiry, not the first in the roster", () => {
+  const h = newHall();
+  const g = advance(h, afterSharma("lie"), none, 2.9);
+  h.player = { x: 737, y: 395 };
+  advance(h, g, none, 0.2);
+  expect(h.search?.guest.who).toBe("chacha");
+});
+
+it("keeps walking controls live during a search, and hiding cancels it for good", () => {
+  const h = newHall();
+  let g = advance(h, afterSharma("lie"), none, 3.1);
+  const initial = h.player.y;
+  g = advance(h, g, { x: 0, y: 1 }, 0.5);
+  expect(h.player.y).toBeGreaterThan(initial);
+  expect(h.search).not.toBeNull();
+  h.path = route(h.player, { x: 80, y: 530 });
+  g = advance(h, g, none, 1.5);
+  expect(h.search).toBeNull();
+  expect(inside(h.player, washroom)).toBe(true);
+  g = advance(h, g, { x: 0, y: -1 }, 1);
+  expect(h.search).toBeNull();
+  expect(g.active).toBeNull();
+});
+
+it("does not schedule a search after an honest reply or when hiding at grace expiry", () => {
+  const h = newHall();
+  const g = advance(h, afterSharma("honest"), none, 9);
+  expect(g.active).toBeNull();
+  expect(h.search).toBeNull();
+  const hidden = newHall();
+  hidden.player = { x: 75, y: 525 };
+  const safe = advance(hidden, afterSharma("lie"), none, 4);
+  advance(hidden, safe, { x: 0, y: -1 }, 1);
+  expect(hidden.search).toBeNull();
+});
+
+it("abandons a search after 12 seconds without restarting it", () => {
+  const h = newHall();
+  const g = { ...afterSharma("lie"), met: ["sharma", "pinky", "chacha"] } satisfies Game;
+  let state: Game = advance(h, g, none, 3);
+  // Keep the player out of reach so this checks the deadline independently of routes.
+  for (let i = 0; i < 119; i++) {
+    h.player.x = h.guests[1].x > 380 ? 70 : 700;
+    state = advance(h, state, none, 0.1);
+  }
+  expect(h.search?.remaining).toBeCloseTo(0.1, 1);
+  state = advance(h, state, none, 0.12);
+  expect(h.search).toBeNull();
+  expect(state.active).toBeNull();
+  advance(h, state, none, 0.5);
+  expect(h.search).toBeNull();
+});
+
+it("knocks after a continuous visit, cancels movement, and blocks re-entry for 10 seconds", () => {
+  const h = newHall();
+  h.player = { x: 82, y: 500 };
+  let g = advance(h, alone(), none, 10);
+  g = advance(h, g, { x: 0, y: -1 }, 0.4);
+  expect(h.visit).toBe(0);
+  h.player = { x: 82, y: 500 };
+  g = advance(h, g, none, 14.99);
+  expect(inside(h.player, washroom)).toBe(true);
+  g = advance(h, g, none, 0.01);
+  expect(inside(h.player, washroom)).toBe(false);
+  expect(walkable(h.player)).toBe(true);
+  expect(h.cooldown).toBeCloseTo(10);
+  h.path = route(h.player, { x: 70, y: 540 });
+  g = advance(h, g, none, 1);
+  expect(h.path).toHaveLength(0);
+  g = advance(h, g, { x: 0, y: 1 }, 8.9);
+  expect(inside(h.player, washroom)).toBe(false);
+  advance(h, g, { x: 0, y: 1 }, 0.4);
+  expect(inside(h.player, washroom)).toBe(true);
+});
+
+it("warns once on a held key, lets the player leave and opens at 9:15", () => {
+  const h = newHall();
+  h.player.x = 749;
+  let g = advance(h, alone(), { x: 1, y: 0 }, 0.12);
+  const warning = g.feedback;
+  expect(warning?.who).toBe("bua");
+  expect(h.player.x).toBeLessThan(749);
+  g = advance(h, g, { x: 1, y: 0 }, 3);
+  expect(g.feedback).toBe(warning);
+  expect(g.active).toBeNull();
+  expect(g.rumours).toHaveLength(0);
+  expect(h.player.x).toBeLessThan(755);
+  g = advance(h, g, { x: -1, y: 0 }, 1);
+  expect(h.turnedAway).toBe(false);
+  h.path = route(h.player, { x: 900, y: 300 });
+  g = advance(h, { ...g, minute: settings.openMinute - 0.2 }, none, 2);
+  expect(g.active?.who).toBe("bua");
+});
+
+it.each([225, 375])("leaves a walkable exit near the table at y=%i", y => {
+  const h = newHall();
+  h.player = { x: 754, y };
+  const g = advance(h, alone(), { x: 1, y: 0 }, 0.01);
+  expect(g.feedback?.who).toBe("bua");
+  expect(walkable(h.player)).toBe(true);
+  const ready = advance(h, { ...g, minute: settings.openMinute - 0.1 }, none, 0.31);
+  expect(ready.feedback).toBeNull();
 });

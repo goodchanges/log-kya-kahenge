@@ -99,7 +99,11 @@ function guest(who: Regular, first: Point, last: Point): Guest {
 export function newHall() {
   return {
     player: { x: 64, y: 300 }, path: [] as Point[], elapsed: 0,
-    pursuing: null as Guest | null,
+    pursuing: null as Guest | null, // A normal sighting stops the player for a greeting.
+    search: null as { guest: Guest; remaining: number } | null,
+    checkedPosts: 0,
+    returning: null as Guest | null,
+    visit: 0, cooldown: 0, turnedAway: false,
     guests: [
       guest("sharma", { x: 195, y: 300 }, { x: 100, y: 300 }),
       guest("verma", { x: 375, y: 145 }, { x: 375, y: 360 }),
@@ -135,69 +139,149 @@ function steer(hall: Hall, direction: Point, dt: number) {
   const p = hall.player;
   const d = Math.hypot(direction.x, direction.y);
   const amount = settings.playerSpeed * dt;
-  if (!d) return follow(p, hall.path, amount);
+  if (!d) {
+    const previous = { ...p };
+    follow(p, hall.path, amount);
+    if (hall.cooldown && inside(p, washroom)) {
+      Object.assign(p, previous);
+      hall.path = [];
+    }
+    return;
+  }
   hall.path = [];
   // Resolve each axis independently so diagonal movement slides along edges.
   for (const axis of ["x", "y"] as const) {
     const next = { ...p, [axis]: p[axis] + direction[axis] * amount / d };
-    if (walkable(next)) p[axis] = next[axis];
+    if (walkable(next) && !(hall.cooldown && inside(next, washroom))) p[axis] = next[axis];
   }
 }
 
+function stopSearch(hall: Hall) {
+  if (hall.search) {
+    hall.returning = hall.search.guest;
+    hall.returning.path = [];
+    hall.search = null;
+  }
+}
+
+function washroomVisit(hall: Hall, dt: number) {
+  hall.cooldown = Math.max(0, hall.cooldown - dt);
+  if (!inside(hall.player, washroom)) {
+    hall.visit = 0;
+    return;
+  }
+  stopSearch(hall);
+  hall.visit += dt;
+  if (hall.visit + 1e-8 >= settings.washroomSeconds) {
+    hall.player = { x: washroom.w / 2, y: washroom.y - radius - 1 };
+    hall.path = [];
+    hall.visit = 0;
+    hall.cooldown = settings.washroomCooldown;
+  }
+}
+
+// A post can start one search, even if the player hides until grace expires.
+function checkCompany(hall: Hall, game: Game) {
+  if (game.grace || game.passedBua || hall.checkedPosts === game.rumours.length) return;
+  hall.checkedPosts = game.rumours.length;
+  if (!game.rumours.at(-1)?.drawsCompany || inside(hall.player, washroom)) return;
+  const nearest = hall.guests.filter(g => !game.met.includes(g.who))
+    .sort((a, b) => distance(a, hall.player) - distance(b, hall.player))[0];
+  if (nearest) {
+    nearest.path = [];
+    hall.returning = null;
+    hall.search = { guest: nearest, remaining: settings.searchSeconds };
+  }
+}
+
+function moveGuest(g: Guest, amount: number) {
+  const target = g.path[0];
+  if (target) g.facing = Math.atan2(target.y - g.y, target.x - g.x);
+  follow(g, g.path, amount);
+}
+
+function meet(hall: Hall, game: Game, g: Guest) {
+  stopSearch(hall);
+  hall.pursuing = null;
+  hall.returning = null;
+  hall.path = [];
+  g.path = [];
+  return reduceGame(game, { type: "start", who: g.who });
+}
+
 function simulate(hall: Hall, game: Game, direction: Point, dt: number): Game {
-  const p = hall.player;
   hall.elapsed += dt;
   const greeting = !game.met.includes(order[0]);
   if (greeting) hall.pursuing = hall.guests[0];
   if (!hall.pursuing) steer(hall, direction, dt);
+  washroomVisit(hall, dt);
+  const p = hall.player;
 
+  const open = game.minute >= settings.openMinute;
+  if (p.x < 675 || p.y < 225 || p.y > 375 || open) hall.turnedAway = false;
   if (!game.passedBua && p.x >= 755 && p.y >= 225 && p.y <= 375) {
     hall.path = [];
-    return reduceGame(game, { type: "bua" });
+    if (open) {
+      stopSearch(hall);
+      return reduceGame(game, { type: "bua" });
+    }
+    // Holding Right against the counter can't retrigger the warning or slip through.
+    p.x = hall.turnedAway ? 754 : 720;
+    if (!hall.turnedAway) {
+      hall.turnedAway = true;
+      game = reduceGame(game, { type: "bua" });
+    }
   }
   if (game.passedBua && p.x >= 862) return reduceGame(game, { type: "food" });
 
+  checkCompany(hall, game);
   for (const g of hall.guests) {
     const met = game.met.includes(g.who);
-    if (!game.passedBua && !game.grace && !met && !hall.pursuing && sees(g, p, game)) {
+    const searching = hall.search?.guest === g;
+    if (!game.passedBua && !game.grace && !met && !hall.pursuing &&
+        !searching && hall.returning !== g && sees(g, p, game)) {
+      stopSearch(hall);
       hall.pursuing = g;
       hall.path = [];
       g.path = [];
     }
-    if (hall.pursuing === g) {
+    if (searching && hall.search) {
+      // Unlike a sighting, a search keeps both walking controls live.
+      if (distance(g, p) <= radius * 2 && clear(g, p)) return meet(hall, game, g);
+      if (clear(g, p)) g.path = [{ ...p }];
+      else if (!g.path.length || distance(g.path.at(-1)!, p) > radius) g.path = route(g, p);
+      moveGuest(g, settings.searchSpeed * dt);
+      hall.search.remaining -= dt;
+      if (hall.search.remaining <= 1e-8) stopSearch(hall);
+    } else if (hall.pursuing === g) {
       if (!g.path.length) g.path = route(g, p);
-      const gap = distance(g, p);
       const speed = greeting ? (distance(g.ends[0], p) - 46) / settings.greetingSeconds : settings.approachSpeed;
-      if (gap <= 46 && clear(g, p)) {
-        hall.pursuing = null;
-        g.path = [];
-        return reduceGame(game, { type: "start", who: g.who });
-      }
+      if (distance(g, p) <= 46 && clear(g, p)) return meet(hall, game, g);
       if (!g.path.length) { hall.pursuing = null; continue; }
-      g.facing = Math.atan2(g.path[0].y - g.y, g.path[0].x - g.x);
-      follow(g, g.path, speed * dt);
+      moveGuest(g, speed * dt);
     } else {
       if (!g.path.length) {
-        if (distance(g, g.ends[g.goal]) < 1) g.goal = 1 - g.goal;
+        if (distance(g, g.ends[g.goal]) < 1) {
+          if (hall.returning === g) hall.returning = null;
+          g.goal = 1 - g.goal;
+        }
         g.path = route(g, g.ends[g.goal]);
       }
-      const target = g.path[0];
-      if (target) g.facing = Math.atan2(target.y - g.y, target.x - g.x);
-      follow(g, g.path, dt * settings.patrolSpeed);
+      moveGuest(g, dt * settings.patrolSpeed);
     }
   }
   return game;
 }
 
-// The animation owns positions. Game rules only receive time and encounters.
+// Small steps keep movement, expiry and encounters in order on a slow frame.
 export function advance(hall: Hall, before: Game, direction: Point, seconds: number): Game {
-  if (before.active || before.ending || seconds <= 0) return before;
-  let game = reduceGame(before, { type: "time", seconds });
-  if (game.ending) return game;
-  let remaining = Math.min(seconds, 0.25);
-  while (remaining > 0 && !game.active && !game.ending) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return before;
+  let game = before;
+  let remaining = seconds;
+  while (remaining > 1e-9 && !game.active && !game.ending) {
     const dt = Math.min(remaining, 1 / 60);
-    game = simulate(hall, game, direction, dt);
+    game = reduceGame(game, { type: "time", seconds: dt });
+    if (!game.ending) game = simulate(hall, game, direction, dt);
     remaining -= dt;
   }
   return game;
