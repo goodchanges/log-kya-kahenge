@@ -371,3 +371,32 @@ td:last-child { background: #fff1c9; }
   .invitation .controls { margin-top: 3px; }
   dialog .truth { padding-top: 24px; }
 }
+
+.reply-box { margin: 10px 0 0; }
+.composer { display: flex; align-items: stretch; gap: 9px; }
+.composer input {
+  min-width: 0; flex: 1; color: var(--ink); background: #fffef5; font-size: 17px;
+  padding: 12px 14px; border: 2px solid var(--ink); border-radius: 12px;
+}
+.composer input:focus { outline: 2px solid #168478; outline-offset: 2px; }
+.composer button {
+  min-width: 100px; background: var(--green); color: var(--paper); padding: 12px 15px;
+  border: 2px solid #143b2d; box-shadow: 0 3px #143b2d;
+}
+.composer button:disabled { background: #53766c; }
+.composer button:enabled:hover { background: #0b7561; }
+.reply-hint { display: flex; gap: 8px; justify-content: space-between; margin-top: 12px; color: #753829; font-size: 14px; }
+.backup { display: flex; align-items: center; gap: 10px; margin: 8px 0; font-size: 15px; }
+.backup strong { background: #ffe7aa; border-radius: 8px; padding: 6px 9px; white-space: nowrap; }
+.conversation .unsent { max-height: 4.5em; overflow: auto; font-size: 14px; margin: 9px 0 12px; color: #73322c; }
+.post[data-heard=true] { background: #ffedab; box-shadow: 0 0 0 2px #cd6e18; }
+.post small { display: block; color: #872126; font-size: 13px; font-weight: bold; margin-bottom: 6px; }
+@media (max-width: 700px) {
+  .composer input { font-size: 16px; padding: 10px; }
+  .composer button { padding: 10px; min-width: 76px; }
+  .composer .icon { display: none; }
+  .reply-hint, .backup, .conversation .unsent { font-size: 13px; }
+  .backup { align-items: flex-start; gap: 6px; }
+  .backup strong { font-size: 12px; padding: 4px 6px; }
+  .conversation .unsent { margin: 6px 0 9px; }
+}

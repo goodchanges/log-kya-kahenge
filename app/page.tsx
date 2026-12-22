@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type RefObject } from "react";
+import { asReply, requestFor, validateAnswer } from "../lib/reply";
 import { Decor, Title, Truth } from "./Decoration";
 import { advance, height, inside, newHall, route, washroom, width } from "../lib/hall";
 import { draw, paintFloor } from "../lib/draw";
@@ -45,7 +46,7 @@ function Welcome({ enter }: { enter: (name: string) => void }) {
         }}>
           <label htmlFor="name">Your name</label>
           <div className="field"><Icon name="user"/>
-            <input id="name" name="name" maxLength={24} placeholder="Beta" autoComplete="off"/>
+            <input id="name" name="name" maxLength={20} placeholder="Beta" autoComplete="off"/>
           </div>
           <button className="primary">Enter the wedding <Icon name="arrow"/></button>
         </form>
@@ -121,13 +122,35 @@ function ignoreShortcut(e: KeyboardEvent) {
     editing(e.target) || editing(document.activeElement);
 }
 
-function Conversation({ game, choose }: { game: Game; choose: (r: Reply) => void }) {
+const thinking = {
+  sharma: "Sharma Aunty adjusts her glasses...",
+  verma: "Verma Uncle clears his throat...",
+  pinky: "Pinky Didi scrolls through her contacts...",
+  chacha: "Chacha ji checks the time in Toronto...",
+  bua: "Bua ji checks the Family Group...",
+};
+
+function Conversation({ game, choose, submit, waiting }: {
+  game: Game;
+  choose: (r: Reply) => void;
+  submit: (text: string) => Promise<boolean>;
+  waiting: boolean;
+}) {
   const talk = game.active!;
+  const [draft, setDraft] = useState("");
+  const [fallback, setFallback] = useState(false);
   const [options] = useState(() => shuffled(scripts[talk.topic].options));
+  const input = useRef<HTMLInputElement>(null);
   const person = relatives[talk.who];
   const isBua = talk.who === "bua";
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
+    if (!fallback) {
+      if (window.matchMedia("(pointer: fine)").matches && !dialogOpen()) {
+        input.current?.focus({ preventScroll: true });
+      }
+      return;
+    }
     panel.current?.focus({ preventScroll: true });
     const key = (e: KeyboardEvent) => {
       if (e.repeat || ignoreShortcut(e)) return;
@@ -135,7 +158,13 @@ function Conversation({ game, choose }: { game: Game; choose: (r: Reply) => void
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [options, choose]);
+  }, [options, choose, fallback, talk.turns]);
+
+  async function sendDraft() {
+    if (!draft.trim() || waiting || fallback) return;
+    if (await submit(draft)) setDraft("");
+    else setFallback(true);
+  }
 
   return <section className="conversation paper" aria-label="Conversation" ref={panel} tabIndex={-1}>
     <div className="speaker"><span style={{ color: person.color }}>{person.name}</span>
@@ -143,8 +172,29 @@ function Conversation({ game, choose }: { game: Game; choose: (r: Reply) => void
     {isBua && !talk.turns && <><p>{personalize(bua.intro, game.name)}</p><Lies game={game}/></>}
     <Feedback game={game}/>
     <h2>{personalize(talk.question, game.name)}</h2>
-    <div className="choices">{options.map((o, i) =>
+    {fallback ? <>
+      <div className="backup" role="alert"><strong>Backup mode</strong>
+        <span>The relatives' network is down (AI limit reached). Pick a reply instead</span>
+      </div>
+      <p className="unsent">Unsent draft · {draft}</p>
+      <div className="choices">{options.map((o, i) =>
       <button key={o.tactic} onClick={() => choose(o)}><kbd>{i + 1}</kbd>{o.line}</button>)}</div>
+    </> : <form className="reply-box" onSubmit={e => { e.preventDefault(); void sendDraft(); }}>
+      <div className="composer">
+        <input ref={input} aria-label="Your reply" value={draft} maxLength={200} autoComplete="off"
+          placeholder="Type your reply…" onChange={e => setDraft(e.target.value)} readOnly={waiting}
+          onKeyDown={e => {
+            if (e.key === "Enter" && (e.nativeEvent.isComposing || e.repeat)) e.preventDefault();
+          }}/>
+        <button disabled={waiting || !draft.trim()} aria-label="Send reply">
+          {waiting ? "…" : <>Send <Icon name="arrow"/></>}
+        </button>
+      </div>
+      <div className="reply-hint" aria-live="polite">
+        <span>{waiting ? thinking[talk.who] : "Enter to send · English or Hinglish"}</span>
+        <span>{draft.length}/200</span>
+      </div>
+    </form>}
   </section>;
 }
 
@@ -152,12 +202,14 @@ function Group({ game }: { game: Game }) {
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     if (list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [game.rumours.length]);
+  }, [game.rumours.length, game.active?.heard]);
   return <aside className="group">
     <h2><Icon name="chat"/>Family Group <span>{game.rumours.length}</span></h2>
     <div ref={list} role="log">
       {!game.rumours.length && <p className="empty">All quiet… for now.</p>}
-      {game.rumours.map(p => <div className="post" key={p.who}>
+      {game.rumours.map((p, i) => <div className="post" key={p.who}
+        data-heard={i === game.rumours.length - 1 && p.rumour === game.active?.heard}>
+        {i === game.rumours.length - 1 && p.rumour === game.active?.heard && <small>They heard this!</small>}
         <strong style={{ color: relatives[p.who].color }}>{relatives[p.who].name}</strong>
         {personalize(p.rumour, game.name)}
       </div>)}
@@ -177,9 +229,42 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const truth = useRef<HTMLDialogElement>(null);
   const [status, setStatus] = useState("");
+  const pending = useRef<AbortController | null>(null);
+  const [waiting, setWaiting] = useState(false);
   const running = !game.ending;
 
+  useEffect(() => () => pending.current?.abort(), []);
+
+  async function submit(text: string) {
+    const current = session.game;
+    if (pending.current || !current.active) return true;
+    const controller = new AbortController();
+    pending.current = controller;
+    setWaiting(true);
+    const timer = window.setTimeout(() => controller.abort(), 22_000);
+    try {
+      const input = requestFor(current, text);
+      const res = await fetch("/api/reply", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(input), signal: controller.signal,
+      });
+      if (!res.ok) return false;
+      const result = await res.json();
+      const answer = result?.mode === "ai" && validateAnswer(result.answer, input);
+      if (!answer || session.game.active !== current.active) return false;
+      send({ type: "reply", reply: asReply(input, answer) });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      window.clearTimeout(timer);
+      pending.current = null;
+      setWaiting(false);
+    }
+  }
+
   function send(event: GameEvent) {
+    if (event.type === "phone" && pending.current) return;
     session.keys.clear();
     session.game = reduceGame(session.game, event);
     setGame(session.game);
@@ -281,7 +366,7 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
       </div>
       <button onClick={() => { session.keys.clear(); truth.current?.showModal(); }}><Icon name="card"/>Truth card <kbd>T</kbd></button>
       <button className="call" onClick={() => send({ type: "phone" })}
-        disabled={!game.active || !game.calls || game.active.who === "bua"}
+        disabled={waiting || !game.active || !game.calls || game.active.who === "bua"}
         title="Leave this conversation for free. All sight cones grow by 25%.">
         <Icon name="phone"/>{game.calls ? "Fake call" : "Call used"} <kbd>F</kbd></button>
     </header>
@@ -290,7 +375,7 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
         <div className="hall">
           <canvas width={width} height={height} ref={canvas} aria-label="Wedding hall. Move with arrow keys, WASD or tap to walk right to Dadi."/>
         </div>
-        {game.active ? <Conversation key={game.active.who + game.active.turns} game={game}
+        {game.active ? <Conversation key={game.active.who} game={game} submit={submit} waiting={waiting}
           choose={reply => send({ type: "reply", reply })}/> :
           <div className="instructions"><strong>{status}</strong><Feedback game={game}/></div>}
       </div>

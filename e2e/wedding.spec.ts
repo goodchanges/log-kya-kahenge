@@ -1,7 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const errors: string[] = [];
-test.beforeEach(async ({ page }) => {
+test.beforeEach(async ({ page }, info) => {
+  // The local proxy would otherwise count the entire suite as one visitor.
+  await page.setExtraHTTPHeaders({ "x-vercel-forwarded-for": "192.0.2." + (info.line % 250 + 1) });
   errors.length = 0;
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", msg => {
@@ -22,19 +24,36 @@ const conversation = (page: Page) => page.getByRole("region", { name: "Conversat
 const speaker = (page: Page) => page.locator(".speaker span");
 const honest = /Three rejections|It’s 7.1|single and not|still deciding|plans private/;
 
-async function greet(page: Page, touch = false) {
+const replyBox = (page: Page) => page.getByRole("textbox", { name: "Your reply" });
+
+async function backup(page: Page, touch = false) {
+  if (!await replyBox(page).count()) return;
+  const text = "that's a fact";
+  await replyBox(page).fill(text);
+  if (touch) await page.getByRole("button", { name: "Send reply" }).tap();
+  else await replyBox(page).press("Enter");
+  await expect(conversation(page).getByRole("alert")).toContainText("Backup mode");
+  await expect(page.locator(".unsent")).toContainText(text);
+  await expect(choices(page)).toHaveCount(4);
+}
+
+async function greet(page: Page, touch = false, written = true) {
   const enter = page.getByRole("button", { name: "Enter the wedding" });
   if (touch) await enter.tap();
   else await enter.press("Enter");
   await page.clock.runFor(3000);
   await expect(speaker(page)).toHaveText("Sharma Aunty");
   await expect(page.locator(".food-time")).toHaveText("Food opens 9:15 PM");
+  await expect(replyBox(page)).toBeVisible();
+  if (!written) return;
+  await backup(page, touch);
   await expect(choices(page)).toHaveCount(4);
   await expect(conversation(page)).not.toContainText(/joke|deflect|honest|lie\b/i);
   await expect(page.locator("meter")).toHaveAttribute("value", "100");
 }
 
 async function keyChoice(page: Page, line: RegExp) {
+  await backup(page);
   const choice = choices(page).filter({ hasText: line });
   await expect(choice).toHaveCount(1);
   await page.keyboard.press(await choice.locator("kbd").innerText());
@@ -48,6 +67,7 @@ async function walkRight(page: Page, touch = false) {
   } else await page.keyboard.down("ArrowRight");
   await page.clock.runFor(6600);
   if (!touch) await page.keyboard.up("ArrowRight");
+  await backup(page, touch);
 }
 
 async function win(page: Page, touch = false) {
@@ -246,4 +266,79 @@ test("Pinky Didi hears Sharma Aunty’s Bangalore rumour on a direct walk", asyn
   await expect(speaker(page)).toHaveText("Pinky Didi");
   await expect(conversation(page)).toContainText("buying a flat in Bangalore");
   await expect(page.locator(".post")).toHaveCount(1);
+});
+
+const live = {
+  mode: "ai", model: "fixture", answer: {
+    reply: "Wait until Rohan hears about that.", tactic: "lie", claim: "Joined Google", contradicts: null,
+    rumour: "Sam bought Google <b>today</b>!", nextOpener: "Are you buying a search engine?", mood: "shocked",
+  },
+};
+
+test("real text field, double Enter, plain text and the exact highlighted rumour", async ({ page }) => {
+  const requests: Record<string, unknown>[] = [];
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  await page.route("**/api/reply", async route => {
+    requests.push(route.request().postDataJSON());
+    await ready;
+    await route.fulfill({ json: live });
+  });
+  await page.getByLabel("Your name").fill("Sam");
+  await greet(page, false, false);
+  await replyBox(page).focus();
+  await page.keyboard.type("that's a fact");
+  await expect(replyBox(page)).toHaveValue("that's a fact");
+  await page.keyboard.type(" 1234wasd");
+  await page.keyboard.press("ArrowLeft");
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /Fake call/ })).toBeEnabled();
+  await replyBox(page).fill("I work at Google.");
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Enter");
+  await expect(page.getByText("Sharma Aunty adjusts her glasses...")).toBeVisible();
+  await expect(page.getByRole("button", { name: /Fake call/ })).toBeDisabled();
+  release();
+  await expect(page.getByRole("status")).toContainText("Lie: free for now. 1 open lie.");
+  expect(requests).toHaveLength(1);
+  expect(requests[0]).toMatchObject({ relative: "sharma", name: "Sam", turn: 1, text: "I work at Google." });
+  expect(requests[0]).not.toHaveProperty("truth");
+  await page.keyboard.down("ArrowRight");
+  await page.clock.runFor(6600);
+  await page.keyboard.up("ArrowRight");
+  await expect(speaker(page)).toHaveText("Pinky Didi");
+  await expect(conversation(page)).toContainText(live.answer.nextOpener);
+  await expect(page.locator(".post[data-heard=true]")).toContainText(live.answer.rumour);
+  await expect(page.locator(".post b")).toHaveCount(0);
+  await replyBox(page).fill("I am still applying.");
+  await replyBox(page).press("Enter");
+  await expect.poll(() => requests.length).toBe(2);
+  expect(requests[1]).toMatchObject({
+    relative: "pinky", topic: "job", claims: [{ id: "c1", topic: "job", claim: "Joined Google" }],
+    rumours: [live.answer.rumour],
+  });
+});
+
+test("a model follow-up appears once, then a failed second reply leaves the draft unsent", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/reply", async route => {
+    const json = ++calls === 1
+      ? { ...live, answer: { ...live.answer, tactic: "joke", reply: "Very funny. Is it paid?", claim: null } }
+      : { mode: "scripted" };
+    await route.fulfill({ json });
+  });
+  await greet(page, false, false);
+  await replyBox(page).fill("I'm CEO of napping");
+  await replyBox(page).press("Enter");
+  await expect(page.getByText("Very funny. Is it paid?", { exact: true })).toHaveCount(1);
+  await expect(page.getByRole("status")).toContainText("Joke: battery −5");
+  await backup(page);
+  await choices(page).filter({ hasText: honest }).click();
+  await expect(page.locator("meter")).toHaveAttribute("value", "85");
+  await page.keyboard.down("ArrowRight");
+  await page.clock.runFor(6600);
+  await page.keyboard.up("ArrowRight");
+  await expect(replyBox(page)).toBeVisible();
+  await expect(replyBox(page)).toHaveValue("");
+  expect(calls).toBe(2);
 });
