@@ -166,6 +166,9 @@ kbd { font: bold .9em "Trebuchet MS", sans-serif; border-radius: 5px; padding: 2
 /* Game HUD and hall */
 .play { max-width: 1296px; margin: 0 auto; padding: clamp(14px, 3.2vh, 42px) 24px 20px; }
 .hud { display: flex; gap: 13px; align-items: center; margin-bottom: 18px; }
+.clock-area { display: grid; justify-items: center; gap: 3px; }
+.food-time { color: var(--maroon); font-size: 14px; font-weight: bold; }
+.food-time[data-open=true] { background: var(--green); color: white; padding: 0 10px; border-radius: 10px; }
 .time { font-size: 23px; color: var(--maroon); font-weight: bold; font-variant-numeric: tabular-nums; }
 .battery { margin: 0 auto 0 12px; font-weight: bold; font-size: 17px; }
 .battery b { font-variant-numeric: tabular-nums; min-width: 3ch; }
@@ -264,7 +267,7 @@ td:last-child { background: #fff1c9; }
   .invitation { max-width: 920px; row-gap: 32px; }
   .intro form { margin-top: 18px; }
   .truth { padding-top: 18px; }
-  .play { padding-top: 12px; }
+  .play { padding-top: 12px; max-width: clamp(960px, calc(160svh + 10px), 1296px); }
   .hud { margin-bottom: 12px; }
   .play .controls { margin-top: 10px; }
 }
@@ -311,6 +314,7 @@ td:last-child { background: #fff1c9; }
 @media (max-width: 700px) {
   .hud { display: grid; grid-template-columns: 1fr 1fr; margin: 0 0 12px; }
   .time { font-size: 18px; }
+  .food-time { font-size: 13px; }
   .battery { margin: 0; font-size: 14px; gap: 4px; }
   .battery meter { width: 54px; }
   .battery span { font-size: 0; }

@@ -201,6 +201,8 @@ function moveGuest(g: Guest, amount: number) {
 }
 
 function meet(hall: Hall, game: Game, g: Guest) {
+  // The conversation interrupts the approach and replaces any previous gate message.
+  hall.turnedAway = false;
   stopSearch(hall);
   hall.pursuing = null;
   hall.returning = null;

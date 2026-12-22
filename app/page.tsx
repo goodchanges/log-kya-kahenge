@@ -107,6 +107,20 @@ function Feedback({ game }: { game: Game }) {
   </div>;
 }
 
+function dialogOpen() {
+  return !!document.querySelector("dialog[open]");
+}
+
+function editing(target: EventTarget | null) {
+  return target instanceof HTMLElement && (target.isContentEditable ||
+    !!target.closest("input, textarea, select, [role=textbox]"));
+}
+
+function ignoreShortcut(e: KeyboardEvent) {
+  return e.isComposing || e.ctrlKey || e.metaKey || e.altKey || dialogOpen() ||
+    editing(e.target) || editing(document.activeElement);
+}
+
 function Conversation({ game, choose }: { game: Game; choose: (r: Reply) => void }) {
   const talk = game.active!;
   const [options] = useState(() => shuffled(scripts[talk.topic].options));
@@ -116,7 +130,7 @@ function Conversation({ game, choose }: { game: Game; choose: (r: Reply) => void
   useEffect(() => {
     panel.current?.focus({ preventScroll: true });
     const key = (e: KeyboardEvent) => {
-      if (e.repeat || document.querySelector("dialog[open]")) return;
+      if (e.repeat || ignoreShortcut(e)) return;
       if (/^[1-4]$/.test(e.key)) choose(options[Number(e.key) - 1]);
     };
     window.addEventListener("keydown", key);
@@ -183,8 +197,11 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
     let last = performance.now(), id = 0, message = "";
     const dialog = truth.current!;
     const clear = () => { keys.clear(); last = performance.now(); };
+    const focus = (e: FocusEvent) => {
+      if (editing(e.target) || dialogOpen()) keys.clear();
+    };
     const onKey = (e: KeyboardEvent) => {
-      if (dialog.open || e.ctrlKey || e.metaKey || e.altKey) return;
+      if (ignoreShortcut(e)) return;
       const key = e.key.toLowerCase();
       if (key === "t" && !e.repeat) { clear(); dialog.showModal(); return; }
       if (key === "f" && !e.repeat) { send({ type: "phone" }); return; }
@@ -196,7 +213,7 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
     const release = (e: KeyboardEvent) => keys.delete(e.key.toLowerCase());
     const down = (dir: string, key: string) => Number(keys.has("arrow" + dir) || keys.has(key));
     const tap = (e: PointerEvent) => {
-      if (session.game.active || hall.pursuing || !session.game.met.length || !e.isPrimary) return;
+      if (dialogOpen() || session.game.active || hall.pursuing || !session.game.met.length || !e.isPrimary) return;
       const rect = el.getBoundingClientRect();
       hall.path = route(hall.player, {
         x: (e.clientX - rect.left) * width / rect.width,
@@ -206,7 +223,7 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
     const frame = (now: number) => {
       const dt = Math.max(0, now - last) / 1000;
       last = now;
-      if (!document.hidden) {
+      if (!document.hidden && !dialogOpen()) {
         const prev = session.game;
         const dir = { x: down("right", "d") - down("left", "a"), y: down("down", "s") - down("up", "w") };
         const next = advance(hall, prev, dir, dt);
@@ -218,14 +235,19 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
         }
         const hint = next.passedBua ? "Clock stopped! Walk to Dadi at the paneer counter." :
           hall.pursuing ? relatives[hall.pursuing.who].name + " spotted you!" :
-          inside(hall.player, washroom) ? "Hidden in the washroom. The clock is ticking." :
+          hall.search ? relatives[hall.search.guest.who].name + " is looking for you! Run or hide in the washroom." :
+          inside(hall.player, washroom) ? "Hidden · " + Math.ceil(settings.washroomSeconds - hall.visit) + "s until someone knocks." :
           next.grace > 0 ? "Safe for " + Math.ceil(next.grace) + "s · Make your move!" :
-          "Avoid the cones and reach the paneer on the right →";
+          hall.cooldown > 0 ? "Knock, knock! Washroom available in " + Math.ceil(hall.cooldown) + "s." :
+          next.minute < settings.openMinute ? "Explore the hall while the food is cooking." :
+          "Food is ready! Reach the paneer on the right →";
         if (hint !== message) { message = hint; setStatus(hint); }
         draw(c, floor, hall, next);
       }
       id = requestAnimationFrame(frame);
     };
+    document.addEventListener("focusin", focus);
+    document.addEventListener("close", clear, true);
     window.addEventListener("keydown", onKey);
     window.addEventListener("keyup", release);
     window.addEventListener("blur", clear);
@@ -234,6 +256,8 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
     id = requestAnimationFrame(frame);
     return () => {
       cancelAnimationFrame(id);
+      document.removeEventListener("focusin", focus);
+      document.removeEventListener("close", clear, true);
       window.removeEventListener("keydown", onKey);
       window.removeEventListener("keyup", release);
       window.removeEventListener("blur", clear);
@@ -245,7 +269,12 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
   if (game.ending) return <Ending game={game} replay={replay}/>;
   return <main className="play">
     <header className="hud">
-      <div className="time"><Icon name="clock"/>{clock(game.minute)}</div>
+      <div className="clock-area">
+        <div className="time"><Icon name="clock"/>{clock(game.minute)}</div>
+        <span className="food-time" aria-live="polite" aria-atomic="true" data-open={game.minute >= settings.openMinute}>
+          {game.minute >= settings.openMinute ? "Food is open!" : "Food opens " + clock(settings.openMinute)}
+        </span>
+      </div>
       <div className="battery" aria-label={`Social battery ${game.battery}`}>
         <span>Social battery</span><meter min="0" max={settings.battery} low={25} high={60} optimum={100} value={game.battery}/>
         <b>{game.battery}</b>
