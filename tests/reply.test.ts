@@ -32,7 +32,7 @@ describe("bounded context and conservative repairs", () => {
 
   it("repairs a bad mood, missing claim, missing rumour and unknown contradiction", () => {
     const result = validateAnswer({ tactic: "lie", reply: "Wow!", mood: "happy", contradicts: "unknown" }, input);
-    expect(result).toMatchObject({ claim: input.text, mood: "suspicious", rumour: input.text, contradicts: null });
+    expect(result).toMatchObject({ claim: input.text, mood: "suspicious", rumour: "Sam has an offer from Google!", contradicts: null });
     expect(validateAnswer({ ...answer, claim: null }, input)?.claim).toBe(input.text);
     expect(validateAnswer({ ...answer, claim: 123, tactic: "honest" }, input)?.claim).toBeNull();
   });
@@ -41,8 +41,8 @@ describe("bounded context and conservative repairs", () => {
     const result = validateAnswer({ ...answer, reply: "Really? " + "well ".repeat(45),
       claim: "word ".repeat(30), rumour: "news ".repeat(30) }, input)!;
     expect(result.reply).toBe("Really?");
-    expect(result.claim).toBe("word ".repeat(24).trim());
-    expect(result.rumour).toBe("news ".repeat(24).trim());
+    expect(result.claim).toBe("word ".repeat(24).trim() + "…");
+    expect(result.rumour).toBe("Sam has an offer from Google!");
   });
 
   it.each([undefined, "", "Uncle told me everything", "Did Pinky call?", "x".repeat(161)])(
@@ -52,6 +52,44 @@ describe("bounded context and conservative repairs", () => {
       expect(result.nextOpener.endsWith("?")).toBe(true);
       expect(result.nextOpener.length).toBeLessThanOrEqual(160);
     });
+
+  it("keeps the employer through a playful dodge, even if the model forgot it", () => {
+    const context: ReplyRequest = {
+      ...input, relative: "verma", heard: true, text: "The dessert is my new project.",
+      claims: [{ id: "c1", topic: "job", claim: "I start at TCS on Monday" }],
+      rumours: ["Sam has an offer from TCS!"],
+    };
+    const raw = { ...answer, tactic: "joke", reply: "A sweet promotion! Who gets the first bite?",
+      rumour: "Sam started a bakery.", nextOpener: "How is the party?" };
+    const next = validateAnswer(raw, context)!;
+    expect(next.rumour).toContain("running TCS");
+    expect(next.nextOpener).toContain("TCS");
+    const third = validateAnswer(raw, { ...context, rumours: [...context.rumours, next.rumour] })!;
+    expect(third.rumour).toContain("bought TCS");
+    expect(third.nextOpener).toContain("TCS");
+    expect(validateAnswer(raw, { ...context, heard: false })?.rumour).toBe(raw.rumour);
+  });
+
+  it("repairs Hindi lines to English, keeps the tactic and finishes the sentence", () => {
+    const raw = { ...answer, reply: "Arre beta tum kya kar rahe ho?", rumour: "Sab log keh rahe hain ki Sam ne Google kharid liya",
+      nextOpener: "Tum Google ke CEO ho kya?" };
+    const next = validateAnswer(raw, input)!;
+    expect(next.tactic).toBe("lie");
+    expect(next.reply).toBe("Wonderful! I’ll tell just one person.");
+    expect(next.rumour).toBe("Sam has an offer from Google!");
+    expect(next.nextOpener).toContain(next.rumour);
+    expect(validateAnswer(next, input)).toEqual(next);
+    expect(validateAnswer({ ...raw, reply: "Beta, what a surprise!" }, input)?.reply).toBe("Beta, what a surprise!");
+  });
+
+  it("rejects an unrelated opener and avoids cutting through a sentence", () => {
+    const result = validateAnswer({ ...answer, reply: "a".repeat(200),
+      rumour: "Sam runs Google. " + "breaking news ".repeat(12), nextOpener: "Did you get here early?" }, input)!;
+    expect(result.rumour).toBe("Sam runs Google.");
+    expect(result.nextOpener).toContain("Google");
+    expect(result.reply.endsWith(".")).toBe(true);
+    expect(result.reply).not.toContain("aaaa");
+  });
 
   it("adds the written follow-up only while the conversation continues", () => {
     const joke = { ...answer, tactic: "joke", reply: "Nice try. " + "ha ".repeat(60) };
@@ -117,6 +155,12 @@ describe("server failover and request limits without a live model", () => {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
     vi.restoreAllMocks();
+  });
+
+  it("does not retry an unavailable evaluation case on another provider", async () => {
+    mock.mockResolvedValueOnce(new Response(null, { status: 503 })).mockResolvedValueOnce(success());
+    expect(await generateReply(input, { singleAttempt: true })).toEqual({ mode: "scripted" });
+    expect(mock).toHaveBeenCalledTimes(1);
   });
 
   it("uses a single Groq request with the documented parameters, even when repair is needed", async () => {

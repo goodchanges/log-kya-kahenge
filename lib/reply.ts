@@ -1,4 +1,5 @@
 import { order, personalize, scripts, topics, type Reply, type Speaker, type Subject, type Tactic } from "./relatives.ts";
+import { readableLines } from "./dialogue.ts";
 import type { Game } from "./rules";
 
 export interface ReplyRequest {
@@ -10,6 +11,7 @@ export interface ReplyRequest {
   conversation: { speaker: "player" | "relative"; text: string }[];
   claims: { id: string; topic: Subject; claim: string }[];
   rumours: string[];
+  heard?: boolean;
 }
 
 export interface Dialogue {
@@ -35,6 +37,7 @@ export function requestFor(game: Game, text: string): ReplyRequest {
     relative: talk.who, topic: talk.topic, turn: talk.turns ? 2 : 1,
     name: game.name, text: text.trim(), conversation,
     claims: game.replies.flatMap(r => r.claim ? [{ id: r.id, topic: r.topic, claim: r.claim }] : []).slice(-8),
+    heard: !!talk.heard,
     rumours: game.rumours.slice(-4).map(post => personalize(post.rumour, game.name)),
   };
 }
@@ -62,7 +65,9 @@ const subject = (value: unknown) => [...topics, "family"].some(t => t === value)
 const claimId = (value: unknown): value is string => line(value, 32) && /^[a-zA-Z0-9_-]+$/.test(value);
 
 export function validRequest(input: unknown): input is ReplyRequest {
-  if (!shape(input, "relative topic turn name text conversation claims rumours")) return false;
+  const fields = "relative topic turn name text conversation claims rumours";
+  if (!shape(input, fields) && !shape(input, fields + " heard")) return false;
+  if (input.heard !== undefined && typeof input.heard !== "boolean") return false;
   const { relative, topic, turn, name, text, conversation, claims, rumours } = input;
   return [...order, "bua"].some(r => r === relative) && subject(topic) &&
     (topic !== "family" || relative === "bua") && (turn === 1 || turn === 2) &&
@@ -77,7 +82,6 @@ export function validRequest(input: unknown): input is ReplyRequest {
 }
 
 const tactics: Tactic[] = ["honest", "lie", "deflect", "joke", "rude", "nonsense"];
-const relation = /\b(sharma|verma|pinky|chacha|aunty|auntie|uncle|didi|bua|dadi|rohan)\b/i;
 
 function shorten(text: string, limit: number) {
   const value = text.trim();
@@ -86,7 +90,7 @@ function shorten(text: string, limit: number) {
   const sentences = head.match(/^.*[.!?](?=\s|$)/s);
   if (sentences) return sentences[0];
   const lastWord = head.lastIndexOf(" ");
-  return lastWord > 0 ? head.slice(0, lastWord) : head.slice(0, limit - 1) + "…";
+  return (lastWord > 0 ? head.slice(0, lastWord) : head.slice(0, limit - 1)) + "…";
 }
 
 const clean = (value: unknown) => typeof value === "string" ? value.trim() : "";
@@ -99,26 +103,12 @@ export function validateAnswer(raw: unknown, input: ReplyRequest,
   const text = clean(data.reply);
   if (!text) { invalid?.("reply"); return null; }
 
-  const continues = input.relative === "bua" ? ["lie", "rude", "nonsense"].includes(tactic)
-    : input.turn === 1 && ["deflect", "joke", "nonsense"].includes(tactic);
-  let reply = shorten(text, 180);
-  if (continues && !reply.endsWith("?")) {
-    const follow = scripts[input.topic].followUp;
-    reply = shorten(text, 179 - follow.length) + " " + follow;
-  }
-
   const summary = clean(data.claim);
   const claim = tactic === "lie" && (!summary || summary === input.text)
     ? input.text : shorten(summary, 120) || null;
-  const fallback = tactic === "rude" || tactic === "nonsense"
-    ? "That answer left everyone speechless!" : claim || input.text;
-  const rumour = shorten(clean(data.rumour) || fallback, 120);
-  const opener = clean(data.nextOpener);
-  const neutral = rumour.replace(new RegExp(relation, "gi"), "someone");
-  const nextOpener = !opener || opener.length > 160 || relation.test(opener)
-    ? "I heard “" + neutral.slice(0, 130) + "” Is that true?" : opener;
+  const lines = readableLines(input, tactic, text, clean(data.rumour), clean(data.nextOpener));
   return {
-    reply, tactic, claim, rumour, nextOpener,
+    ...lines, tactic, claim,
     mood: data.mood === "pleased" || data.mood === "shocked" ? data.mood : "suspicious",
     contradicts: input.claims.find(c => c.id === data.contradicts)?.id ?? null,
   };
