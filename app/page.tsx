@@ -4,8 +4,10 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import { asReply, requestFor, validateAnswer } from "../lib/reply";
 import { Decor, Title, Truth } from "./Decoration";
 import { advance, height, inside, newHall, route, washroom, width } from "../lib/hall";
-import { draw, paintFloor } from "../lib/draw";
-import { bua, dadi, endings, personalize, relatives, scripts, type Reply } from "../lib/relatives";
+import { draw, paintFloor, prepareHall } from "../lib/draw";
+import { Group, Portrait, expression } from "./Family";
+import { Lies, Ending } from "./Ending";
+import { bua, personalize, relatives, scripts, type Reply } from "../lib/relatives";
 import { clock, newGame, reduceGame, settings, type Game, type GameEvent } from "../lib/rules";
 import "./style.css";
 
@@ -33,13 +35,14 @@ function Controls() {
 }
 
 function Welcome({ enter }: { enter: (name: string) => void }) {
+  useEffect(() => { void prepareHall(); }, []);
   return <main className="welcome">
     <Decor/>
     <div className="invitation">
       <div className="intro">
         <p className="eyebrow">A wedding survival game</p>
         <Title/>
-        <p className="tagline">Dodge nosy relatives and runaway gossip to reach the paneer before <strong>10 PM.</strong></p>
+        <p className="tagline">Dodge nosy relatives and runaway gossip to reach the paneer on the right before <strong>10 PM.</strong></p>
         <form onSubmit={e => {
           e.preventDefault();
           enter(String(new FormData(e.currentTarget).get("name") ?? ""));
@@ -54,40 +57,6 @@ function Welcome({ enter }: { enter: (name: string) => void }) {
       <Truth/>
       <Controls/>
     </div>
-  </main>;
-}
-
-function Lies({ game }: { game: Game }) {
-  if (!game.readOut.length) return null;
-  return <div className="charges">{game.readOut.map((lie, i) =>
-    <div key={i}><span>{bua.read.replace("{claim}", () => lie.claim)}</span>
-      <b>−{settings.buaPenalty}</b></div>)}</div>;
-}
-
-function Ending({ game, replay }: { game: Game; replay: () => void }) {
-  const win = game.ending === "food";
-  return <main className="ending">
-    <Decor/>
-    <section className="result paper">
-      <p className="eyebrow">{win ? "Wedding survived" : game.ending === "clock" ? "Time’s up" : "Social battery empty"}</p>
-      <h1>{endings[game.ending!]}</h1>
-      {win && <p className="dadi"><strong>Dadi</strong> “{dadi.map(s => personalize(s, game.name)).join(" ")}”</p>}
-      {!!game.readOut.length && <details open={!win}>
-        <summary>Bua ji read out {game.readOut.length} {game.readOut.length === 1 ? "lie" : "lies"}</summary>
-        <Lies game={game}/>
-      </details>}
-      {game.feedback && <p className="last">{game.feedback.effect}</p>}
-      <div className="final-stats"><span>Battery left <b>{game.battery}</b></span><span>{clock(game.minute)}</span></div>
-      <table>
-        <thead><tr><th>What you said</th><th>What the family heard</th></tr></thead>
-        <tbody>{game.rumours.map(post => <tr key={post.who}>
-          <td><strong>To {relatives[post.who].name}</strong>
-            {post.said.map((line, i) => <div key={i}>“{line}”</div>)}</td>
-          <td>{post.rumour}</td>
-        </tr>)}</tbody>
-      </table>
-      <button className="primary" onClick={replay}>Play again <Icon name="arrow"/></button>
-    </section>
   </main>;
 }
 
@@ -146,12 +115,14 @@ function Conversation({ game, choose, submit, waiting }: {
   const panel = useRef<HTMLElement>(null);
   useEffect(() => {
     if (!fallback) {
+      panel.current?.scrollIntoView({ block: "nearest" });
       if (window.matchMedia("(pointer: fine)").matches && !dialogOpen()) {
         input.current?.focus({ preventScroll: true });
       }
       return;
     }
     panel.current?.focus({ preventScroll: true });
+    panel.current?.scrollIntoView({ block: "nearest" });
     const key = (e: KeyboardEvent) => {
       if (e.repeat || ignoreShortcut(e)) return;
       if (/^[1-4]$/.test(e.key)) choose(options[Number(e.key) - 1]);
@@ -160,6 +131,28 @@ function Conversation({ game, choose, submit, waiting }: {
     return () => window.removeEventListener("keydown", key);
   }, [options, choose, fallback, talk.turns]);
 
+  useEffect(() => {
+    const field = input.current, viewport = window.visualViewport;
+    if (!field || !viewport) return;
+    const fit = () => {
+      if (document.activeElement !== field) return;
+      const keyboard = Math.max(0, window.innerHeight - viewport.height);
+      panel.current?.style.setProperty("--keyboard", keyboard + "px");
+      const bounds = field.getBoundingClientRect();
+      if (bounds.bottom + 12 > viewport.height + viewport.offsetTop || bounds.top < viewport.offsetTop)
+        field.scrollIntoView({ block: "center" });
+    };
+    const reset = () => panel.current?.style.removeProperty("--keyboard");
+    field.addEventListener("focus", fit);
+    field.addEventListener("blur", reset);
+    viewport.addEventListener("resize", fit);
+    return () => {
+      field.removeEventListener("focus", fit);
+      field.removeEventListener("blur", reset);
+      viewport.removeEventListener("resize", fit);
+    };
+  }, [fallback]);
+
   async function sendDraft() {
     if (!draft.trim() || waiting || fallback) return;
     if (await submit(draft)) setDraft("");
@@ -167,11 +160,11 @@ function Conversation({ game, choose, submit, waiting }: {
   }
 
   return <section className="conversation paper" aria-label="Conversation" ref={panel} tabIndex={-1}>
-    <div className="speaker"><span style={{ color: person.color }}>{person.name}</span>
+    <div className="speaker"><Portrait who={talk.who} mood={expression(game, talk.who)}/><span style={{ color: person.color }}>{person.name}</span>
       <small>{isBua ? "Final question" : `Reply ${talk.turns + 1} / ${settings.replyLimit}`}</small></div>
     {isBua && !talk.turns && <><p>{personalize(bua.intro, game.name)}</p><Lies game={game}/></>}
     <Feedback game={game}/>
-    <h2>{talk.question}</h2>
+    <h2 id="question">{talk.question}</h2>
     {fallback ? <>
       <div className="backup" role="alert"><strong>Backup mode</strong>
         <span>The relatives' network is down (AI limit reached). Pick a reply instead</span>
@@ -181,7 +174,7 @@ function Conversation({ game, choose, submit, waiting }: {
       <button key={o.tactic} onClick={() => choose(o)}><kbd>{i + 1}</kbd>{o.line}</button>)}</div>
     </> : <form className="reply-box" onSubmit={e => { e.preventDefault(); void sendDraft(); }}>
       <div className="composer">
-        <input ref={input} aria-label="Your reply" value={draft} maxLength={200} autoComplete="off"
+        <input ref={input} aria-label="Your reply" aria-describedby="question" value={draft} maxLength={200} autoComplete="off"
           placeholder="Type your reply…" onChange={e => setDraft(e.target.value)} readOnly={waiting}
           onKeyDown={e => {
             if (e.key === "Enter" && (e.nativeEvent.isComposing || e.repeat)) e.preventDefault();
@@ -203,10 +196,14 @@ function LastWord({ game, dismiss }: { game: Game; dismiss: () => void }) {
   const feedback = game.feedback!;
   const person = relatives[post.who];
   const button = useRef<HTMLButtonElement>(null);
-  useEffect(() => { button.current?.focus({ preventScroll: true }); }, []);
+  useEffect(() => {
+    button.current?.focus({ preventScroll: true });
+    button.current?.scrollIntoView({ block: "nearest" });
+  }, []);
 
   return <section className="conversation closing paper" aria-label="Last word" aria-live="polite">
     <div className="speaker">
+      <Portrait who={post.who} mood={expression(game, post.who)}/>
       <span style={{ color: person.color }}>{person.name}</span>
       <small>Clock paused</small>
     </div>
@@ -218,25 +215,6 @@ function LastWord({ game, dismiss }: { game: Game; dismiss: () => void }) {
     </div>
     <button ref={button} className="primary" onClick={dismiss}>Continue <Icon name="arrow"/></button>
   </section>;
-}
-
-function Group({ game }: { game: Game }) {
-  const list = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (list.current) list.current.scrollTop = list.current.scrollHeight;
-  }, [game.rumours.length, game.active?.heard]);
-  return <aside className="group">
-    <h2><Icon name="chat"/>Family Group <span>{game.rumours.length}</span></h2>
-    <div ref={list} role="log">
-      {!game.rumours.length && <p className="empty">All quiet… for now.</p>}
-      {game.rumours.map((p, i) => <div className="post" key={p.who}
-        data-heard={i === game.rumours.length - 1 && p.rumour === game.active?.heard}>
-        {i === game.rumours.length - 1 && p.rumour === game.active?.heard && <small>They heard this!</small>}
-        <strong style={{ color: relatives[p.who].color }}>{relatives[p.who].name}</strong>
-        {p.rumour}
-      </div>)}
-    </div>
-  </aside>;
 }
 
 type Session = {
@@ -260,6 +238,7 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
   const running = !game.ending || closingMinute !== null;
 
   function dismiss() {
+    if (window.innerWidth <= 930) window.scrollTo(0, 0);
     session.keys.clear();
     session.closingLeft = 0;
     setClosingMinute(null);
@@ -312,9 +291,23 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
     const el = canvas.current!;
     const c = el.getContext("2d")!;
     const floor = document.createElement("canvas");
-    floor.width = width;
-    floor.height = height;
-    paintFloor(floor.getContext("2d")!);
+    const motion = window.matchMedia("(prefers-reduced-motion: reduce)");
+    let small = false, ready = false, disposed = false, buaStep = 0;
+    const paint = () => {
+      if (disposed || !ready) return;
+      small = el.clientWidth < 700;
+      const scale = Math.min(2, Math.max(1, Math.ceil(devicePixelRatio * el.clientWidth / width)));
+      el.width = floor.width = width * scale;
+      el.height = floor.height = height * scale;
+      const bg = floor.getContext("2d")!;
+      bg.scale(scale, scale);
+      c.setTransform(scale, 0, 0, scale, 0, 0);
+      paintFloor(bg, small);
+      draw(c, floor, session.hall, session.game, small, buaStep);
+    };
+    const watch = new ResizeObserver(paint);
+    watch.observe(el);
+    void prepareHall().then(() => { ready = true; paint(); });
     const { keys, hall } = session;
     let last = performance.now(), id = 0, message = "";
     const dialog = truth.current!;
@@ -327,7 +320,7 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
       const key = e.key.toLowerCase();
       if (key === "t" && !e.repeat) { clear(); dialog.showModal(); return; }
       if (session.closingLeft) {
-        if (key === "enter") {
+        if (key === "enter" && !(e.target instanceof HTMLButtonElement && e.target.closest(".hud, .preview"))) {
           e.preventDefault();
           if (!e.repeat) dismiss();
         }
@@ -371,10 +364,11 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
           inside(hall.player, washroom) ? "Hidden · " + Math.ceil(settings.washroomSeconds - hall.visit) + "s until someone knocks." :
           next.grace > 0 ? "Safe for " + Math.ceil(next.grace) + "s · Make your move!" :
           hall.cooldown > 0 ? "Knock, knock! Washroom available in " + Math.ceil(hall.cooldown) + "s." :
-          next.minute < settings.openMinute ? "Explore the hall while the food is cooking." :
+          next.minute < settings.openMinute ? "Dodge the golden cones until the food opens." :
           "Food is ready! Reach the paneer on the right →";
         if (hint !== message) { message = hint; setStatus(hint); }
-        draw(c, floor, hall, next);
+        if (next.passedBua) buaStep = motion.matches ? 1 : Math.min(1, buaStep + dt * 2.5);
+        if (ready && !prev.active) draw(c, floor, hall, next, small, buaStep);
       }
       id = requestAnimationFrame(frame);
     };
@@ -387,6 +381,8 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
     el.addEventListener("pointerdown", tap);
     id = requestAnimationFrame(frame);
     return () => {
+      disposed = true;
+      watch.disconnect();
       cancelAnimationFrame(id);
       document.removeEventListener("focusin", focus);
       document.removeEventListener("close", clear, true);
@@ -401,6 +397,9 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
   if (!running) return <Ending game={game} replay={replay}/>;
   const shownMinute = closingMinute ?? game.minute;
   return <main className="play">
+    <div className="sr-only" aria-live="polite" aria-atomic="true">
+      {game.active ? relatives[game.active.who].name + ". " + game.active.question : ""}
+    </div>
     <header className="hud">
       <div className="clock-area">
         <div className="time"><Icon name="clock"/>{clock(shownMinute)}</div>
@@ -409,7 +408,7 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
         </span>
       </div>
       <div className="battery" aria-label={`Social battery ${game.battery}`}>
-        <span>Social battery</span><meter min="0" max={settings.battery} low={25} high={60} optimum={100} value={game.battery}/>
+        <span><span className="social">Social </span>Battery</span><meter aria-label="Social battery" min="0" max={settings.battery} low={25} high={60} optimum={100} value={game.battery}/>
         <b>{game.battery}</b>
       </div>
       <button onClick={() => { session.keys.clear(); truth.current?.showModal(); }}><Icon name="card"/>Truth card <kbd>T</kbd></button>
@@ -431,7 +430,7 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
       </div>
       <Group game={game}/>
     </div>
-    <Controls/>
+    <div className="directions"><Controls/><span>Stay out of sight. Reach the food on the right.</span></div>
     <TruthDialog dialog={truth}/>
   </main>;
 }

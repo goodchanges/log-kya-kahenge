@@ -1,9 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 
 const errors: string[] = [];
-test.beforeEach(async ({ page }, info) => {
-  // The local proxy would otherwise count the entire suite as one visitor.
-  await page.setExtraHTTPHeaders({ "x-vercel-forwarded-for": "192.0.2." + (info.line % 250 + 1) });
+test.beforeEach(async ({ page }) => {
+  // Default to written replies. Individual tests can register a fixed dialogue fixture.
+  await page.route("**/api/reply", route => route.fulfill({ json: { mode: "scripted" } }));
   errors.length = 0;
   page.on("pageerror", e => errors.push(e.message));
   page.on("console", msg => {
@@ -105,8 +105,9 @@ async function win(page: Page, touch = false) {
     await walkRight(page, touch);
     if (final) break;
   }
+  await page.clock.runFor(3100);
   await expect(page.getByRole("heading", { name: /made it to the paneer/ })).toBeVisible();
-  await expect(page.getByText(/have you eaten/)).toBeVisible();
+  await expect(page.getByText(/Have you eaten, beta\?/)).toBeVisible();
   await expect(page.locator("tbody tr").first()).toContainText("Three rejections");
   await expect(page.locator("tbody tr").first()).toContainText("Three companies");
 }

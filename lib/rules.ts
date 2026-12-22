@@ -45,6 +45,7 @@ interface Rumour extends Gossip {
   who: Speaker;
   topic: Subject;
   drawsCompany: boolean;
+  parent?: number;
   said: string[];
 }
 interface Conversation {
@@ -53,6 +54,7 @@ interface Conversation {
   question: string;
   turns: number;
   heard?: string;
+  source?: number;
 }
 
 export interface Game {
@@ -115,7 +117,7 @@ function startRegular(game: Game, who: Regular): Game {
     return { ...game, met, grace: settings.graceSeconds, feedback: { who, text: friendly, effect: "No cost" } };
   }
   const question = personalize(relatives[who].intro, game.name) + " " + (heard?.nextOpening ?? scripts[topic].opening);
-  return { ...game, met, feedback: null, active: { who, topic, turns: 0, question, heard: heard?.rumour } };
+  return { ...game, met, feedback: null, active: { who, topic, turns: 0, question, heard: heard?.rumour, source: heard ? game.rumours.length - 1 : undefined } };
 }
 
 function startBua(game: Game): Game {
@@ -128,7 +130,7 @@ function startBua(game: Game): Game {
   return {
     ...game, battery, readOut: [...game.lies], feedback: null,
     ending: battery ? null : "battery",
-    active: battery ? { who: "bua", topic, turns: 0, question: heard?.nextOpening ?? scripts[topic].opening, heard: heard?.rumour } : null,
+    active: battery ? { who: "bua", topic, turns: 0, question: heard?.nextOpening ?? scripts[topic].opening, heard: heard?.rumour, source: heard ? game.rumours.length - 1 : undefined } : null,
   };
 }
 
@@ -157,7 +159,7 @@ function finish(game: Game, convo: Conversation, gossip: Gossip, called = false)
   // Only authored lines use template placeholders. Model dialogue is literal text.
   const written = called || !game.replies.at(-1)?.mood;
   const post: Rumour = {
-    who, topic, said, drawsCompany,
+    who, topic, said, drawsCompany, parent: convo.source,
     rumour: written ? personalize(gossip.rumour, game.name) : gossip.rumour,
     nextOpening: written ? personalize(gossip.nextOpening, game.name) : gossip.nextOpening,
   };

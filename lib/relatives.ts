@@ -162,7 +162,7 @@ export const bua = {
   retry: "Accha. Now try that again.",
   aside: "Go on, {name}. I’ve kept a plate for you.",
 };
-export const dadi = ["{name}, have you eaten?", "Come sit with me. I saved you the good paneer."];
+export const dadi = "Have you eaten, beta?";
 export const endings = {
   food: "You made it to the paneer!",
   battery: "You fake a stomach ache and go home hungry",
