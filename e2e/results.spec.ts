@@ -17,7 +17,6 @@ test("fixed replies survive a full win, copy, replay and four-lie loss", async (
     marriage: "I’m single and happy with that.",
     marks: "I got 7.1, and I worked hard for it.",
     masters: "I haven't settled on grad school yet.",
-    family: "I'd like to keep that private.",
   };
   const lies = ["Monday is my first day at Infosys.", "I get my own office on Tuesday.",
     "The whole floor reports to me on Wednesday.", "I get the keys to the building on Thursday."];
@@ -41,6 +40,12 @@ test("fixed replies survive a full win, copy, replay and four-lie loss", async (
   const enter = async () => {
     await page.getByLabel("Your name").fill("Sam");
     await page.getByRole("button", { name: "Enter the wedding" }).click();
+    const sound = page.getByRole("button", { name: "Sound" });
+    await expect(sound).toHaveAttribute("aria-pressed", "false");
+    if (!lying) {
+      await sound.click();
+      await expect(sound).toHaveAttribute("aria-pressed", "true");
+    }
     await page.clock.runFor(3000);
   };
   const send = async (text: string) => {

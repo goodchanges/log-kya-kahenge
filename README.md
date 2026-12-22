@@ -16,7 +16,9 @@ Enter a name or leave it blank for Beta. Sharma Aunty meets you at the entrance 
 - Use **T** for your truth card and **Esc** to close it. Opening a dialog pauses the whole hall. **F** fakes a call once during an ordinary conversation. After that, relatives can see 25% farther.
 - The next relative you meet, including Bua ji, picks up the most recent Family Group story if its topic is still open. Every open lie costs 25 battery when you meet Bua ji.
 - After 3 safe seconds, the nearest relative you haven’t met comes looking unless you finished with an honest answer. Watch for **!** and keep moving. The search ends after 12 seconds or when you hide in the washroom.
-- Reach Dadi with battery left. The clock stops once Bua ji lets you through.
+- The Sharma Parivar chat shows who passed on each rumour. On a phone, tap the latest message to open the conversation history. Walking and the clock pause while it is open.
+- Reach Dadi with battery left. The clock stops once Bua ji lets you through. The results card compares your words with the family’s version. Copying puts the text on your clipboard without sending it anywhere.
+- Sound is off by default. The speaker button enables short synthesized sounds for being spotted, a new message and winning. The game follows the device’s reduced motion setting.
 
 ## Run in Windows PowerShell
 
@@ -68,7 +70,7 @@ Playwright starts its own production server on port 3117 and closes it after the
 npx playwright install chromium
 ```
 
-The browser suite disables provider keys and uses mocked responses for AI success. It checks both losses, keyboard and 375 px touch wins, the truth card, replay, fake calls, the early gate, cross-relative gossip, the timed closing panel, pauses, double sends, fallback and keyboard focus in text fields. Playwright controls the clock to test the deadline. The application has no shortcuts for tests.
+The browser suite disables provider keys and intercepts dialogue requests with fixed fixtures. It plays a complete win and four-lie loss and checks the real words in both recaps. It checks both losses, keyboard and 375 px touch wins, the truth card, replay, fake calls, the early gate, cross-relative gossip, the timed closing panel, pauses, double sends, fallback and keyboard focus in text fields. Playwright controls the clock to test the deadline. The application has no shortcuts for tests.
 
 ## Deploy to Vercel
 
@@ -90,9 +92,15 @@ See [Vercel’s GitHub deployment guide](https://vercel.com/docs/git/vercel-for-
 | `lib/dialogue.ts` | Sentence limits, initial pronoun agreement and neutral text for unusable gossip |
 | `scripts/eval.mts` | Numbered classification checks against live providers |
 | `lib/hall.ts` | Coordinates, navigation, patrols, visibility and encounters |
-| `lib/draw.ts` | Canvas 2D floor, guests, cones and player |
+| `lib/draw.ts`, `lib/portraits.ts` | Canvas 2D hall and original SVG portraits shared with conversations and chat |
+| `app/Family.tsx`, `app/Ending.tsx` | Family chat, Dadi’s plate and the results card |
+| `lib/results.ts`, `lib/sounds.ts` | Recap, battery titles and Web Audio cues |
 | `app/page.tsx` | Screens, input, animation frames and document visibility |
 | `app/Decoration.tsx`, `app/style.css` | Original lettering, decorations and responsive layout |
 | `tests/`, `e2e/` | Vitest and Playwright checks |
 
 The reducer supports the full set of tactics. The written version offers joke, deflect, honest and lie in shuffled order. Bua ji always asks a question when battery remains, including when every topic is closed. Only the other four relatives give a free greeting in that case.
+
+## Fonts
+
+The game uses [Nunito](https://fontsource.org/fonts/nunito) and [Fraunces](https://fontsource.org/fonts/fraunces) through `next/font/local`. The Latin variable WOFF2 files from Fontsource and their SIL Open Font Licences are in `app/fonts`. The canvas waits for these fonts and its SVG portraits before painting.

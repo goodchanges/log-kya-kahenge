@@ -9,9 +9,12 @@ import { Group, Portrait, expression } from "./Family";
 import { Lies, Ending } from "./Ending";
 import { bua, personalize, relatives, scripts, type Reply } from "../lib/relatives";
 import { clock, newGame, reduceGame, settings, type Game, type GameEvent } from "../lib/rules";
+import { WeddingSounds } from "../lib/sounds";
 import "./style.css";
 
 const icons = {
+  silent: <><path d="M3 9h4l5-5v16l-5-5H3ZM16 9l6 6M22 9l-6 6"/></>,
+  sound: <><path d="M3 9h4l5-5v16l-5-5H3ZM16 8q4 4 0 8M19 5q7 7 0 14"/></>,
   user: <><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></>,
   arrow: <path d="M3 12h18m-7-7 7 7-7 7"/>,
   pointer: <path d="M4 3l16 10-7 1-3 7zM14 15l5 6"/>,
@@ -227,6 +230,9 @@ type Session = {
 function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
   const [session] = useState<Session>(() => ({ game: initial, hall: newHall(), keys: new Set(), closingLeft: 0 }));
   const [game, setGame] = useState(initial);
+  const [sounds] = useState(() => new WeddingSounds());
+  const [soundOn, setSoundOn] = useState(false);
+  useEffect(() => () => sounds.close(), [sounds]);
   const canvas = useRef<HTMLCanvasElement>(null);
   const truth = useRef<HTMLDialogElement>(null);
   const [status, setStatus] = useState("");
@@ -280,6 +286,7 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
     const before = session.game;
     session.game = reduceGame(before, event);
     if (before.active && !session.game.active && session.game.rumours.length > before.rumours.length) {
+      sounds.play("rumour");
       session.closingLeft = settings.closingSeconds;
       setClosingMinute(before.minute);
     }
@@ -351,7 +358,10 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
       } else if (!document.hidden && !dialogOpen()) {
         const prev = session.game;
         const dir = { x: down("right", "d") - down("left", "a"), y: down("down", "s") - down("up", "w") };
+        const approaching = hall.pursuing;
         const next = advance(hall, prev, dir, dt);
+        if (!approaching && (hall.pursuing || (!prev.active && next.active))) sounds.play("spotted");
+        if (next.ending === "food" && !prev.ending) sounds.play("win");
         session.game = next;
         if (next.active !== prev.active || next.ending || next.feedback !== prev.feedback ||
             Math.floor(prev.minute) !== Math.floor(next.minute)) {
@@ -392,7 +402,7 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
       document.removeEventListener("visibilitychange", clear);
       el.removeEventListener("pointerdown", tap);
     };
-  }, [session, running]);
+  }, [session, running, sounds]);
 
   if (!running) return <Ending game={game} replay={replay}/>;
   const shownMinute = closingMinute ?? game.minute;
@@ -416,6 +426,10 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
         disabled={waiting || !game.active || !game.calls || game.active.who === "bua"}
         title="Leave this conversation for free. All sight cones grow by 25%.">
         <Icon name="phone"/>{game.calls ? "Fake call" : "Call used"} <kbd>F</kbd></button>
+      <button className="sound" aria-label="Sound" aria-pressed={soundOn}
+        title={soundOn ? "Mute sound" : "Turn sound on"} onClick={() => setSoundOn(sounds.toggle())}>
+        <Icon name={soundOn ? "sound" : "silent"}/><span>Sound {soundOn ? "on" : "off"}</span>
+      </button>
     </header>
     <div className="play-area">
       <div className="arena">

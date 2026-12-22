@@ -538,3 +538,20 @@ td:last-child { background: #fff1c9; }
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
   .primary:hover, .primary:active, .choices button:active, .hud button:active { transform: none; }
 }
+.hud .sound[aria-pressed=true] { background: #ffdb79; }
+@media (max-width: 850px) {
+  .sound span { display: none; }
+  .hud .sound { min-width: 44px; min-height: 44px; }
+}
+@media (max-width: 700px) {
+  .hud { grid-template-columns: 1fr 1fr 44px; column-gap: 8px; }
+  .battery { grid-column: span 2; justify-self: end; margin-right: 6px; }
+  .hud .icon { width: 19px; }
+  .hud button { gap: 6px; }
+  .food-time { white-space: nowrap; }
+}
+@media (max-width: 360px) {
+  .hud { column-gap: 5px; }
+  .food-time { white-space: normal; }
+  .battery meter { width: 44px; }
+}

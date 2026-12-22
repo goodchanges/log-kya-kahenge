@@ -222,13 +222,14 @@ function person(c: Brush, x: number, y: number, who: Face | "you", small: boolea
     c.beginPath(); c.moveTo(x + 13, y - 16); c.lineTo(x + 18, y - 11); c.lineTo(x + 25, y - 21);
     c.strokeStyle = "white"; c.lineWidth = 3; c.stroke();
   }
-  if (small && !player) return;
+  if (met || (small && !player)) return;
   const caption = player ? "You" : relatives[who].name;
   const fontSize = small ? 46 : 17;
   c.font = "800 " + fontSize + "px " + textFont;
   const w = c.measureText(caption).width + 18;
   const cx = Math.max(w / 2 + 2, Math.min(width - w / 2 - 2, x));
-  const cy = small ? (y > 506 ? y - 69 : y + 69) : y < 66 || (player && y < height - 60) ? y + 43 : y - 51;
+  const below = y < 66 || (player && y < height - 60) || who === "bua";
+  const cy = small ? (y > 506 ? y - 69 : y + 69) : below ? y + 43 : y - 51;
   box(c, cx - w / 2, cy - fontSize * .77, w, fontSize * 1.54, 10, color, player ? ink : cream);
   label(c, caption, cx, cy + 1, fontSize, player ? ink : "#fff");
 }
@@ -269,7 +270,7 @@ export function draw(c: Brush, floor: HTMLCanvasElement, h: Hall, game: Game, sm
   }
   for (const g of h.guests) {
     const alert = h.pursuing === g || h.search?.guest === g;
-    person(c, g.x, g.y, g.who, small, game.met.includes(g.who), alert ? "suspicious" : "pleased");
+    person(c, g.x, g.y, g.who, small, game.met.includes(g.who) && game.active?.who !== g.who, alert ? "suspicious" : "pleased");
     if (alert) {
       dot(c, g.x + 24, g.y - 18, small ? 24 : 12, gold);
       label(c, "!", g.x + 24, g.y - 17, small ? 46 : 20, ink);
