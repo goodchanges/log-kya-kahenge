@@ -76,7 +76,7 @@ describe("questions and costs", () => {
   it("passes an open rumour to Bua ji after the fourth guest and reads out the claim first", () => {
     const g = order.reduce((state, who, i) => say(start(wait(state), who), i === 3 ? "lie" : "honest"), newGame());
     const question = bua(atOpening(g));
-    expect(question.readOut).toEqual([{ topic: "masters", claim: g.replies[3].claim }]);
+    expect(question.readOut).toEqual([{ id: "c4", topic: "masters", claim: g.replies[3].claim }]);
     expect(question.battery).toBe(35);
     expect(question.active?.question).toBe(g.rumours[3].nextOpening);
     expect(say(question, "honest")).toMatchObject({ battery: 20, passedBua: true, lies: [] });
@@ -95,7 +95,7 @@ describe("questions and costs", () => {
     const g = say(start(newGame(), "sharma"), "lie");
     const more = say(start(wait(g), "verma"), "lie", true);
     expect(more.battery).toBe(85);
-    const otherLie = { topic: "marks" as const, claim: "Top of the class" };
+    const otherLie = { id: "other", topic: "marks" as const, claim: "Top of the class" };
     const clean = say(start(wait({ ...more, lies: [...more.lies, otherLie] }), "pinky"), "honest");
     expect(clean).toMatchObject({ battery: 70, closed: ["job"], lies: [otherLie] });
     expect(clean.replies.at(-1)?.reason).toBe("Coming clean");
@@ -144,7 +144,7 @@ describe("questions and costs", () => {
     for (const who of order) {
       expect(start(g, who)).toMatchObject({ minute: g.minute, battery: 100, active: null, met: [who], rumours: [] });
     }
-    const lies = [{ topic: "marks" as const, claim: "9.8" }];
+    const lies = [{ id: "other", topic: "marks" as const, claim: "9.8" }];
     expect(bua(atOpening({ ...g, lies }))).toMatchObject({ battery: 75, readOut: lies, active: { topic: "family" } });
   });
 
@@ -179,5 +179,51 @@ describe("questions and costs", () => {
     const g = say(bua({ ...atOpening(newGame()), battery: 5 }), "deflect");
     expect(g).toMatchObject({ ending: "battery", passedBua: false });
     expect(eat(g)).toBe(g);
+  });
+});
+
+describe("admission is separate from honesty", () => {
+  function afterClaim() {
+    const claim = say(start(newGame(), "sharma"), "lie");
+    return start(wait(claim), "verma");
+  }
+
+  function typed(game: Game, line: string, contradicts: string | null = null, tactic: Tactic = "honest") {
+    return step(game, { type: "reply", reply: {
+      line, tactic, claim: null, contradicts, response: "I see.", mood: "pleased",
+      rumour: "Someone heard news.", nextOpening: "What news?",
+    } });
+  }
+
+  it("keeps a lie after a boundary even with a spurious contradiction, then charges at Bua ji", () => {
+    const g = afterClaim();
+    const refused = typed(g, "I'd rather not discuss that.", "c1");
+    expect(refused).toMatchObject({ battery: 90, closed: ["job"], lies: g.lies, active: null });
+    expect(refused.feedback?.effect).not.toContain("Coming clean");
+    expect(bua(atOpening(refused))).toMatchObject({ battery: 65, readOut: g.lies });
+  });
+
+  it("does not erase a job lie for a playful dodge, even if it was misclassified or mentions a true grade", () => {
+    const g = afterClaim();
+    const dessert = "Uncle my biggest project right now is finishing this plate of gulab jamun";
+    expect(typed(g, dessert)).toMatchObject({ battery: 90, lies: g.lies });
+    expect(typed(g, dessert, "c1", "joke")).toMatchObject({ battery: 95, lies: g.lies, closed: [] });
+    expect(typed(g, "I got 7.1.")).toMatchObject({ battery: 90, lies: g.lies });
+  });
+
+  it.each(["I'm still looking for a job.", "Meri job nahi lagi.", "I am unemployed."])(
+    "charges once for a factual admission without a contradiction id: %s", line => {
+      const g = typed(afterClaim(), line);
+      expect(g).toMatchObject({ battery: 85, closed: ["job"], lies: [] });
+      expect(g.replies.at(-1)?.reason).toBe("Coming clean");
+    });
+
+  it("only clears a specifically contradicted open claim when no truth is stated", () => {
+    const g = afterClaim();
+    const same = { ...g, lies: [...g.lies, { ...g.lies[0], id: "c2" }] };
+    const line = "That offer story was made up.";
+    expect(typed(same, line, "c1")).toMatchObject({ battery: 85, lies: [same.lies[1]] });
+    expect(typed(same, line, "unknown")).toMatchObject({ battery: 90, lies: same.lies });
+    expect(typed(same, "I don't have a job.")).toMatchObject({ battery: 85, lies: [] });
   });
 });

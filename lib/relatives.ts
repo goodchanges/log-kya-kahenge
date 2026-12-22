@@ -36,11 +36,12 @@ export interface Reply extends Gossip {
   contradicts?: string | null;
   response: string;
   contradiction?: boolean;
+  writtenAdmission?: boolean;
 }
 
 function option(tactic: Tactic, line: string, response: string, rumour: string,
                 nextOpening: string, claim = line): Reply {
-  return { tactic, line, response, rumour, nextOpening, claim };
+  return { tactic, line, response, rumour, nextOpening, claim, writtenAdmission: tactic === "honest" };
 }
 
 export const scripts: Record<Subject, { opening: string; followUp: string; options: Reply[] }> = {

@@ -24,6 +24,7 @@ export const settings = {
   washroomSeconds: 15,
   washroomCooldown: 10,
   greetingSeconds: 2.3,
+  closingSeconds: 3,
   playerSpeed: 130,
   patrolSpeed: 37,
   approachSpeed: 115,
@@ -31,7 +32,7 @@ export const settings = {
   halfAngle: Math.PI / 5,
 } as const;
 
-export interface Lie { topic: Subject; claim: string }
+export interface Lie { id: string; topic: Subject; claim: string }
 interface Exchange extends Reply {
   id: string;
   question: string;
@@ -131,17 +132,28 @@ function startBua(game: Game): Game {
   };
 }
 
-function clearsLie(game: Game, topic: Subject, reply: Reply, lie: Lie) {
-  if (reply.tactic !== "honest") return false;
-  if (lie.topic === topic) return true;
-  const prior = game.replies.find(r => r.id === reply.contradicts);
-  return prior?.tactic === "lie" && prior.topic === lie.topic && (prior.claim ?? prior.line) === lie.claim;
+// A tactic describes how the player replied. It is not evidence of an admission.
+// Check the player's words, never the model's paraphrase or the relative's rumour.
+const truths: Partial<Record<Subject, RegExp>> = {
+  job: /\b(?:unemployed|jobless|job[- ](?:hunting|searching)|(?:looking|searching) for (?:a )?(?:job|work)|still applying|(?:three|3) rejections|(?:don't|do not) have a job|(?:still )?no job|haven't (?:found|landed|got) a job|job (?:nahi|nahin|dhundh|dhoondh)|naukri nahi)\b/i,
+  marks: /\b7\.1(?:0+)?\b|\bseven point one\b/i,
+  marriage: /\b(?:(?:i'm |i am |still |^|main )single(?=$|[.,! ](?:and|aur|hoon|by|right|for|today|,|\s|$))|not looking (?:for (?:a )?(?:match|partner)|to (?:date|marry))|not dating|not engaged|shaadi nahi)\b/i,
+  masters: /\b(?:undecided|unsure|not sure|still deciding|haven't (?:decided|made up my mind)|haven't chosen|no decision|decide nahi|pata nahi)\b/i,
+};
+
+function admissions(game: Game, topic: Subject, reply: Reply): Lie[] {
+  if (reply.tactic !== "honest") return [];
+  const line = reply.line.toLowerCase().replaceAll("’", "'");
+  const refusal = /\b(?:rather not|prefer not|private|no comment|don't want to (?:talk|discuss)|not comfortable|let's not|nahi batana|leave .{0,40} out of|change the subject|keep .{0,30} to myself)\b/.test(line);
+  const statedTruth = reply.writtenAdmission || (!refusal && truths[topic]?.test(line));
+  if (!statedTruth && refusal) return [];
+  return game.lies.filter(lie => (statedTruth && lie.topic === topic) || lie.id === reply.contradicts);
 }
 
-function price(game: Game, topic: Subject, reply: Reply): [number, string] {
+function price(game: Game, reply: Reply, comingClean: boolean): [number, string] {
   const { tactic } = reply;
   if (game.active?.who === "bua" && tactic === "lie") return [settings.buaPenalty, "Bua ji"];
-  if (game.lies.some(lie => clearsLie(game, topic, reply, lie)))
+  if (comingClean)
     return [settings.comeClean, "Coming clean"];
   if (tactic === "lie" && reply.contradiction) return [settings.contradiction, "Contradiction"];
   if (["joke", "deflect", "honest"].includes(tactic) && tactic === game.replies.at(-1)?.tactic)
@@ -169,11 +181,13 @@ function finish(game: Game, convo: Conversation, gossip: Gossip, called = false)
 function answer(game: Game, convo: Conversation, reply: Reply): Game {
   const { who, topic, turns } = convo;
   const { tactic, claim } = reply;
-  const [cost, reason] = price(game, topic, reply);
+  const id = "c" + (game.replies.length + 1);
+  const cleared = admissions(game, topic, reply);
+  const [cost, reason] = price(game, reply, cleared.length > 0);
   const battery = Math.max(0, game.battery - cost);
   const printed = tactic[0].toUpperCase() + tactic.slice(1);
-  const lies = tactic === "lie" ? [...game.lies, { topic, claim: claim ?? reply.line }] :
-    game.lies.filter(lie => !clearsLie(game, topic, reply, lie));
+  const lies = tactic === "lie" ? [...game.lies, { id, topic, claim: claim ?? reply.line }] :
+    game.lies.filter(lie => !cleared.includes(lie));
   const note = reason || (tactic === "honest" && topic !== "family" ? "Topic closed" : "");
   const effect = printed + (cost ? ": battery −" + cost : ": free for now") +
     (note ? " · " + note : "") +
@@ -188,7 +202,7 @@ function answer(game: Game, convo: Conversation, reply: Reply): Game {
   const updated: Game = {
     ...game, battery,
     replies: [...game.replies, {
-      ...reply, id: "c" + (game.replies.length + 1), question: convo.question, cost, reason, topic, who,
+      ...reply, id, question: convo.question, cost, reason, topic, who,
     }],
     closed: tactic === "honest" && topic !== "family" ? [...game.closed, topic] : game.closed,
     lies,
@@ -200,7 +214,7 @@ function answer(game: Game, convo: Conversation, reply: Reply): Game {
     return finish(updated, convo, gossip);
   }
   const question = generated ? reply.response : isBua ? convo.question : scripts[topic].followUp;
-  return { ...updated, active: { who, topic, question, turns: turns + 1 } };
+  return { ...updated, active: { ...convo, question, turns: turns + 1 } };
 }
 
 export function reduceGame(game: Game, event: GameEvent): Game {
