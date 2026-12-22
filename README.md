@@ -2,7 +2,7 @@
 
 At an Indian wedding, a question about your job can turn into a family announcement before you reach the buffet. In this browser game, dodge relatives, decide what to tell them and reach Dadi’s paneer before 10 PM with social battery left.
 
-**Live game** [LIVE_LINK] · **Video** [VIDEO_LINK]
+**Live game** https://log-kya-kahenge-kappa.vercel.app · **Video** https://youtu.be/Msm7MNSQNu4?si=xifheXo0hj3vroKg
 
 ## How to survive the wedding
 
