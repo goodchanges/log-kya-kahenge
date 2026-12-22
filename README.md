@@ -6,13 +6,14 @@ This version runs entirely in the browser with written conversations. It needs n
 
 ## Play
 
-Enter a name or leave it blank for Beta. Sharma Aunty meets you at the entrance.
+Enter a name or leave it blank for Beta. Sharma Aunty meets you at the entrance at 8:30 PM. Food opens at 9:15 PM and closes at 10 PM. An early visit to Bua ji costs nothing. Each completed ordinary conversation advances the clock by 10 minutes, and 3 seconds of walking advance it by one minute.
 
 - Use WASD, arrow keys, or tap or click a spot to walk. The player follows a path around the tables and stage.
-- Avoid the sight cones. The washroom hides you while the clock keeps ticking.
+- Avoid the sight cones. The washroom hides you while the clock keeps ticking. After 15 seconds someone knocks and step outside. The washroom then needs 10 seconds before you can go back in.
 - Pick a reply with a click, a tap or keys 1–4. The tactic and battery change appear after your choice. Repeating some tactics costs extra.
-- Use **T** for your truth card and **Esc** to close it. **F** fakes a call once during an ordinary conversation. After that, relatives can see 25% farther.
-- Watch the Family Group. Every open lie costs 25 battery when you meet Bua ji.
+- Use **T** for your truth card and **Esc** to close it. Opening a dialog pauses the whole hall. **F** fakes a call once during an ordinary conversation. After that, relatives can see 25% farther.
+- The next relative you meet, including Bua ji, picks up the most recent Family Group story if its topic is still open. Every open lie costs 25 battery when you meet Bua ji.
+- After 3 safe seconds, the nearest relative you haven’t met comes looking unless you finished with an honest answer. Watch for **!** and keep moving. The search ends after 12 seconds or when you hide in the washroom.
 - Reach Dadi with battery left. The clock stops once Bua ji lets you through.
 
 ## Run in Windows PowerShell
@@ -45,7 +46,7 @@ Playwright starts its own production server on port 3117 and closes it after the
 npx playwright install chromium
 ```
 
-The browser suite checks both losses, a keyboard win, a 375 px touch win, the truth card, replay, gossip, a fake call and the pause when the document is hidden. Playwright controls the clock to test the deadline. The application has no shortcuts for tests.
+The browser suite checks both losses, a keyboard win, a 375 px touch win, the truth card, replay, gossip, a fake call and the early gate, cross-relative gossip, dialog and hidden-tab pauses, and keyboard focus in text fields. Playwright controls the clock to test the deadline. The application has no shortcuts for tests.
 
 ## Deploy to Vercel
 
