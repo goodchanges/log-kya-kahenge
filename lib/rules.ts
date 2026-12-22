@@ -1,3 +1,4 @@
+import { statement } from "./statement";
 import {
   bua, friendly, phone, relatives, retell, scripts, topics,
   type Gossip, type Regular, type Reply, type Speaker, type Subject,
@@ -134,19 +135,11 @@ function startBua(game: Game): Game {
 
 // A tactic describes how the player replied. It is not evidence of an admission.
 // Check the player's words, never the model's paraphrase or the relative's rumour.
-const truths: Partial<Record<Subject, RegExp>> = {
-  job: /\b(?:unemployed|jobless|job[- ](?:hunting|searching)|(?:looking|searching) for (?:a )?(?:job|work)|still applying|(?:three|3) rejections|(?:don't|do not) have a job|(?:still )?no job|haven't (?:found|landed|got) a job|job (?:nahi|nahin|dhundh|dhoondh)|naukri nahi)\b/i,
-  marks: /\b7\.1(?:0+)?\b|\bseven point one\b/i,
-  marriage: /\b(?:(?:i'm |i am |still |^|main )single(?=$|[.,! ](?:and|aur|hoon|by|right|for|today|,|\s|$))|not looking (?:for (?:a )?(?:match|partner)|to (?:date|marry))|not dating|not engaged|shaadi nahi)\b/i,
-  masters: /\b(?:undecided|unsure|not sure|still deciding|haven't (?:decided|made up my mind)|haven't chosen|no decision|decide nahi|pata nahi)\b/i,
-};
-
 function admissions(game: Game, topic: Subject, reply: Reply): Lie[] {
   if (reply.tactic !== "honest") return [];
-  const line = reply.line.toLowerCase().replaceAll("’", "'");
-  const refusal = /\b(?:rather not|prefer not|private|no comment|don't want to (?:talk|discuss)|not comfortable|let's not|nahi batana|leave .{0,40} out of|change the subject|keep .{0,30} to myself)\b/.test(line);
-  const statedTruth = reply.writtenAdmission || (!refusal && truths[topic]?.test(line));
-  if (!statedTruth && refusal) return [];
+  const { privacy, factual } = statement(topic, reply.line);
+  const statedTruth = reply.writtenAdmission || (!privacy && factual);
+  if (!statedTruth && privacy) return [];
   return game.lies.filter(lie => (statedTruth && lie.topic === topic) || lie.id === reply.contradicts);
 }
 

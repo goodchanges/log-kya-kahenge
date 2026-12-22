@@ -195,13 +195,14 @@ describe("admission is separate from honesty", () => {
     } });
   }
 
-  it("keeps a lie after a boundary even with a spurious contradiction, then charges at Bua ji", () => {
-    const g = afterClaim();
-    const refused = typed(g, "I'd rather not discuss that.", "c1");
-    expect(refused).toMatchObject({ battery: 90, closed: ["job"], lies: g.lies, active: null });
-    expect(refused.feedback?.effect).not.toContain("Coming clean");
-    expect(bua(atOpening(refused))).toMatchObject({ battery: 65, readOut: g.lies });
-  });
+  it.each(["I'd rather not discuss that.", "Can we leave my work situation out of dinner, please?"])(
+    "keeps a lie after a boundary even with a spurious contradiction, then charges at Bua ji: %s", line => {
+      const g = afterClaim();
+      const refused = typed(g, line);
+      expect(refused).toMatchObject({ battery: 90, closed: ["job"], lies: g.lies, active: null });
+      expect(refused.feedback?.effect).not.toContain("Coming clean");
+      expect(bua(atOpening(refused))).toMatchObject({ battery: 65, readOut: g.lies });
+    });
 
   it("does not erase a job lie for a playful dodge, even if it was misclassified or mentions a true grade", () => {
     const g = afterClaim();
@@ -217,6 +218,22 @@ describe("admission is separate from honesty", () => {
       expect(g).toMatchObject({ battery: 85, closed: ["job"], lies: [] });
       expect(g.replies.at(-1)?.reason).toBe("Coming clean");
     });
+
+  it.each([
+    ["verma", "My actual CGPA is 7.1."],
+    ["pinky", "I'm single and not looking."],
+    ["chacha", "I'm still deciding about a master's."],
+  ] as const)("checks a typed truth about the topic raised by %s", (who, line) => {
+    const g = start(wait(say(start(newGame(), who), "lie")), "sharma");
+    expect(typed(g, line)).toMatchObject({ battery: 85, lies: [] });
+    expect(typed(g, "I'm unemployed.").lies).toEqual(g.lies);
+  });
+
+  it("charges only once for both a correction and a matching truth", () => {
+    const correction = typed(afterClaim(), "I made up the offer. I'm still job hunting after three rejections.", "c1");
+    expect(correction).toMatchObject({ battery: 85, closed: ["job"], lies: [] });
+    expect(correction.feedback?.effect).toContain("Coming clean");
+  });
 
   it("only clears a specifically contradicted open claim when no truth is stated", () => {
     const g = afterClaim();

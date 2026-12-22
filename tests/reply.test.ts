@@ -91,6 +91,74 @@ describe("bounded context and conservative repairs", () => {
     expect(result.reply).not.toContain("aaaa");
   });
 
+  it.each([
+    ["marriage", "Our ceremony is in March.", "lie", "March"],
+    ["masters", "I will start at Oxford this autumn.", "lie", "Oxford"],
+    ["marks", "My CGPA is 9.4 this year.", "lie", "9.4"],
+    ["marriage", "My true love is biryani.", "joke", "biryani"],
+    ["masters", "I am studying the effect of extra cake.", "joke", "cake"],
+    ["marks", "I came first in the race for the buffet.", "joke", "buffet"],
+  ] as const)("keeps the main detail in %s gossip instead of introducing an employer: %s", (topic, text, tactic, detail) => {
+    const context = { ...input, topic, text };
+    const result = validateAnswer({ tactic, reply: "I must tell everyone.",
+      rumour: "Hired by Google, then running it, then buying it.",
+      nextOpener: "When did you buy Google?" }, context)!;
+    expect(result.tactic).toBe(tactic);
+    expect(result.rumour).toContain(detail);
+    expect(result.rumour).not.toContain("Google");
+    expect(result.rumour.length).toBeLessThan(80);
+    expect(result.rumour).toMatch(/[.!?]$/);
+    expect(result.nextOpener).toContain(result.rumour);
+    expect(validateAnswer(result, context)).toEqual(result);
+  });
+
+  it("keeps each new story bigger and keeps the updated detail through a second turn", () => {
+    const context: ReplyRequest = { ...input, text: "Just here for dessert.", heard: true, turn: 2,
+      claims: [{ id: "c1", topic: "job", claim: "I am joining TCS." }],
+      rumours: ["Sam has an offer from TCS!"] };
+    const stale = { tactic: "deflect", reply: "Aapke favourite dish?",
+      rumour: "Sam has started working at TCS this Monday.", nextOpener: "Was Monday the first day at TCS?" };
+    const result = validateAnswer(stale, context)!;
+    expect(result.tactic).toBe("deflect");
+    expect(result.reply).not.toContain("Aapke");
+    expect(result.nextOpener).toContain("CV");
+    expect(result.rumour).toContain("running TCS");
+    expect(result.nextOpener).toContain(result.rumour);
+    expect(validateAnswer(result, context)).toEqual(result);
+    const skip = { ...context, rumours: ["TCS already says Sam is the CEO!"] };
+    expect(validateAnswer(stale, skip)?.rumour).toContain("bought TCS");
+  });
+
+  it("keeps a refusal private and stops repeating the job claim after a correction", () => {
+    const context: ReplyRequest = { ...input, heard: true, text: "Can we leave my work situation out of dinner, please?",
+      claims: [{ id: "c1", topic: "job", claim: "I work at TCS" }], rumours: ["Sam joined TCS."] };
+    const model = { ...answer, tactic: "honest", rumour: "Sam got a job at TCS.", nextOpener: "When did you join TCS?" };
+    const privacy = validateAnswer(model, context)!;
+    expect(privacy.rumour).toContain("vow of silence");
+    expect(privacy.nextOpener).toContain(privacy.rumour);
+    const correction = { ...context, text: "I made up the offer. I'm still job hunting after three rejections." };
+    const retract = validateAnswer({ ...model, contradicts: "c1" }, correction)!;
+    expect(retract.rumour).toContain("withdraw the TCS story");
+    expect(retract.nextOpener).toContain(retract.rumour);
+    for (const tactic of ["deflect", "lie"]) {
+      expect(validateAnswer({ ...model, tactic }, correction)?.tactic).toBe(tactic);
+    }
+  });
+
+  it("requires the opener to mention the promotion, even when the company matches", () => {
+    const result = validateAnswer({ ...answer, nextOpener: "Is the food good at Google?" }, input)!;
+    expect(result.nextOpener).toContain("Sam runs Google!");
+  });
+
+  it("keeps a repaired privacy reply in English without pressing for the same information", () => {
+    const context = { ...input, text: "Could we skip this subject?" };
+    const result = validateAnswer({ tactic: "deflect", reply: "Aapke favourite dish?" }, context)!;
+    expect(result.reply).toBe("Fair enough. Shall we talk about the food?");
+    expect(result.tactic).toBe("deflect");
+    expect(result.nextOpener).toContain("Am I allowed to know that?");
+    expect(validateAnswer(result, context)).toEqual(result);
+  });
+
   it("adds the written follow-up only while the conversation continues", () => {
     const joke = { ...answer, tactic: "joke", reply: "Nice try. " + "ha ".repeat(60) };
     const first = validateAnswer(joke, input)!;
