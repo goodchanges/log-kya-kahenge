@@ -33,6 +33,8 @@ export const settings = {
 
 export interface Lie { topic: Subject; claim: string }
 interface Exchange extends Reply {
+  id: string;
+  question: string;
   who: Speaker;
   topic: Subject;
   cost: number;
@@ -81,7 +83,7 @@ export type GameEvent =
 
 export function newGame(name = ""): Game {
   return {
-    name: name.trim() || "Beta", battery: settings.battery, minute: settings.startMinute,
+    name: name.trim().slice(0, 20) || "Beta", battery: settings.battery, minute: settings.startMinute,
     calls: settings.calls, grace: 0, met: [], closed: [], lies: [], readOut: [],
     replies: [], rumours: [], active: null, passedBua: false, ending: null, feedback: null,
   };
@@ -129,10 +131,17 @@ function startBua(game: Game): Game {
   };
 }
 
+function clearsLie(game: Game, topic: Subject, reply: Reply, lie: Lie) {
+  if (reply.tactic !== "honest") return false;
+  if (lie.topic === topic) return true;
+  const prior = game.replies.find(r => r.id === reply.contradicts);
+  return prior?.tactic === "lie" && prior.topic === lie.topic && (prior.claim ?? prior.line) === lie.claim;
+}
+
 function price(game: Game, topic: Subject, reply: Reply): [number, string] {
   const { tactic } = reply;
   if (game.active?.who === "bua" && tactic === "lie") return [settings.buaPenalty, "Bua ji"];
-  if (tactic === "honest" && game.lies.some(lie => lie.topic === topic))
+  if (game.lies.some(lie => clearsLie(game, topic, reply, lie)))
     return [settings.comeClean, "Coming clean"];
   if (tactic === "lie" && reply.contradiction) return [settings.contradiction, "Contradiction"];
   if (["joke", "deflect", "honest"].includes(tactic) && tactic === game.replies.at(-1)?.tactic)
@@ -163,27 +172,34 @@ function answer(game: Game, convo: Conversation, reply: Reply): Game {
   const [cost, reason] = price(game, topic, reply);
   const battery = Math.max(0, game.battery - cost);
   const printed = tactic[0].toUpperCase() + tactic.slice(1);
-  const note = reason || (tactic === "lie" ? "Open lie" : tactic === "honest" && topic !== "family" ? "Topic closed" : "");
-  const effect = printed + ": battery " + (cost ? "−" + cost : "±0") + (note ? " · " + note : "");
+  const lies = tactic === "lie" ? [...game.lies, { topic, claim: claim ?? reply.line }] :
+    game.lies.filter(lie => !clearsLie(game, topic, reply, lie));
+  const note = reason || (tactic === "honest" && topic !== "family" ? "Topic closed" : "");
+  const effect = printed + (cost ? ": battery −" + cost : ": free for now") +
+    (note ? " · " + note : "") +
+    (tactic === "lie" ? ". " + lies.length + " open " + (lies.length === 1 ? "lie." : "lies.") : "");
   const isBua = who === "bua";
   const accepted = ["honest", "joke", "deflect"].includes(tactic);
   const done = !battery || (isBua ? accepted :
     turns + 1 >= settings.replyLimit || ["lie", "honest", "rude"].includes(tactic));
-  const text = isBua ? (accepted ? bua.aside : bua.retry) : reply.response;
+  const generated = reply.mood !== undefined;
+  const text = generated ? (done ? reply.response : "") :
+    isBua ? (accepted ? bua.aside : bua.retry) : reply.response;
   const updated: Game = {
     ...game, battery,
-    replies: [...game.replies, { ...reply, cost, reason, topic, who }],
+    replies: [...game.replies, {
+      ...reply, id: "c" + (game.replies.length + 1), question: convo.question, cost, reason, topic, who,
+    }],
     closed: tactic === "honest" && topic !== "family" ? [...game.closed, topic] : game.closed,
-    lies: tactic === "lie" ? [...game.lies, { topic, claim }] :
-      tactic === "honest" ? game.lies.filter(lie => lie.topic !== topic) : game.lies,
+    lies,
     feedback: { who, effect, text },
   };
   if (done) {
     const count = game.replies.filter(r => r.topic === topic && r.claim === claim && r.tactic === "lie").length;
-    const gossip = tactic === "lie" ? retell(topic, count, reply) : reply;
+    const gossip = !generated && tactic === "lie" ? retell(topic, count, reply) : reply;
     return finish(updated, convo, gossip);
   }
-  const question = isBua ? convo.question : scripts[topic].followUp;
+  const question = generated ? reply.response : isBua ? convo.question : scripts[topic].followUp;
   return { ...updated, active: { who, topic, question, turns: turns + 1 } };
 }
 

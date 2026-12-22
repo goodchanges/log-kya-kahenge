@@ -31,7 +31,9 @@ export interface Gossip {
 export interface Reply extends Gossip {
   tactic: Tactic;
   line: string;
-  claim: string;
+  claim: string | null;
+  mood?: "pleased" | "suspicious" | "shocked";
+  contradicts?: string | null;
   response: string;
   contradiction?: boolean;
 }
