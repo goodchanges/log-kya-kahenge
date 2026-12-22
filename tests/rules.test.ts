@@ -23,6 +23,10 @@ describe("wedding routes", () => {
   it("charges for every open lie even when the claim travels unchanged", () => {
     const g = four("lie");
     expect(g.lies).toHaveLength(4);
+    expect(new Set(g.rumours.map(post => post.rumour)).size).toBe(4);
+    expect(g.rumours[0].rumour).toContain("got the job");
+    expect(g.rumours[1].rumour).toContain("buying a flat");
+    expect(g.rumours[3].to).toBe("bua");
     expect(g.battery).toBe(100);
     expect(bua(g)).toMatchObject({ readOut: g.lies, battery: 0, active: null, ending: "battery" });
   });
@@ -66,6 +70,15 @@ describe("questions and costs", () => {
     expect(talking.active?.question).toBe(scripts.job.followUp);
     expect(say(talking, "deflect")).toMatchObject({ minute: settings.closeMinute, ending: "clock" });
     expect(wait(newGame(), 360).ending).toBe("clock");
+  });
+
+  it("passes an open rumour to Bua ji after the fourth guest and reads out the claim first", () => {
+    const g = order.reduce((state, who, i) => say(start(wait(state), who), i === 3 ? "lie" : "honest"), newGame());
+    const question = bua(g);
+    expect(question.readOut).toEqual([{ topic: "masters", claim: g.replies[3].claim }]);
+    expect(question.battery).toBe(35);
+    expect(question.active?.question).toBe(g.rumours[3].nextOpening);
+    expect(say(question, "honest")).toMatchObject({ battery: 20, passedBua: true, lies: [] });
   });
 
   it("charges repeats across conversations, once per reply", () => {

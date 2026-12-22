@@ -1,5 +1,5 @@
 import {
-  bua, friendly, order, phone, relatives, scripts, topics,
+  bua, friendly, order, phone, relatives, retell, scripts, topics,
   type Gossip, type Regular, type Reply, type Speaker, type Subject,
 } from "./relatives";
 
@@ -152,7 +152,8 @@ function answer(game: Game, convo: Conversation, reply: Reply): Game {
   const [cost, reason] = price(game, topic, reply);
   const battery = Math.max(0, game.battery - cost);
   const printed = tactic[0].toUpperCase() + tactic.slice(1);
-  const effect = printed + ": battery " + (cost ? "−" + cost : "±0") + (reason ? " · " + reason : "");
+  const note = reason || (tactic === "lie" ? "Open lie" : tactic === "honest" && topic !== "family" ? "Topic closed" : "");
+  const effect = printed + ": battery " + (cost ? "−" + cost : "±0") + (note ? " · " + note : "");
   const isBua = who === "bua";
   const accepted = ["honest", "joke", "deflect"].includes(tactic);
   const done = !battery || (isBua ? accepted :
@@ -166,7 +167,11 @@ function answer(game: Game, convo: Conversation, reply: Reply): Game {
       tactic === "honest" ? game.lies.filter(lie => lie.topic !== topic) : game.lies,
     feedback: { who, effect, text },
   };
-  if (done) return finish(updated, convo, reply);
+  if (done) {
+    const count = game.replies.filter(r => r.topic === topic && r.claim === claim && r.tactic === "lie").length;
+    const gossip = tactic === "lie" ? retell(topic, count, reply) : reply;
+    return finish(updated, convo, gossip);
+  }
   const question = isBua ? convo.question : scripts[topic].followUp;
   return { ...updated, active: { who, topic, question, turns: turns + 1 } };
 }
@@ -181,7 +186,7 @@ export function reduceGame(game: Game, event: GameEvent): Game {
     if (event.type === "phone" && game.calls && game.active.who !== "bua") {
       return finish({
         ...game, calls: game.calls - 1,
-        feedback: { who: game.active.who, effect: "Fake call · sight +25%", text: phone.response },
+        feedback: { who: game.active.who, effect: "Fake call · sight +" + Math.round((settings.expandedSight - 1) * 100) + "%", text: phone.response },
       }, game.active, phone, true);
     }
     return game; // All walking time is paused, including any fraction of a minute.
