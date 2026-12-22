@@ -12,7 +12,7 @@ Enter a name or leave it blank for Beta. Sharma Aunty meets you at the entrance 
 - Avoid the sight cones. The washroom hides you while the clock keeps ticking. After 15 seconds someone knocks and you step outside. The washroom then needs 10 seconds before you can go back in.
 - Press Enter or select Send. In backup mode, pick a reply with a click, a tap or keys 1–4. The tactic and battery change appear after your choice. Repeating some tactics costs extra.
 - At the end of the conversation you have 3 seconds to read the last line, the battery change and the new rumour together. The hall and clock pause. Press **Enter** or choose **Continue** to resume early.
-- A playful dodge is a joke even when it is literally true. A polite refusal closes the topic at the normal honest cost. An earlier lie stays open until an honest reply states the relevant truth or contradicts that specific lie. Coming clean costs 15 battery once.
+- A playful dodge is a joke even when it is literally true. A polite refusal closes the topic at the normal honest cost. An honest admission clears lies on the current topic and any single earlier lie it directly contradicts. A typed reply needs an explicit `admitsTruth` flag from the model. A missing flag leaves the lies open. Coming clean costs 15 battery once.
 - Use **T** for your truth card and **Esc** to close it. Opening a dialog pauses the whole hall. **F** fakes a call once during an ordinary conversation. After that, relatives can see 25% farther.
 - The next relative you meet, including Bua ji, picks up the most recent Family Group story if its topic is still open. Every open lie costs 25 battery when you meet Bua ji.
 - After 3 safe seconds, the nearest relative you haven’t met comes looking unless you finished with an honest answer. Watch for **!** and keep moving. The search ends after 12 seconds or when you hide in the washroom.
@@ -33,7 +33,9 @@ Open [localhost on port 3000](http://localhost:3000). Stop the server with Ctrl+
 
 ## Configure AI dialogue
 
-The game is playable without credentials. For typed conversations, create `.env.local` using the names in `.env.example`. Keep the values private. The server tries Groq GPT-OSS 120B, then Groq GPT-OSS 20B, then the chosen OpenRouter model. Set `GROQ_API_KEY` for Groq, or both `OPENROUTER_API_KEY` and `OPENROUTER_MODEL` for OpenRouter. Restart the server after changes.
+The game is playable without credentials. For typed conversations, create `.env.local` using the names in `.env.example`. Keep the values private. Groq tries GPT-OSS 120B, Qwen `qwen/qwen3.8-27b` and GPT-OSS 20B in order. The selected OpenRouter model is the final backup. Set `GROQ_API_KEY` for Groq, or both `OPENROUTER_API_KEY` and `OPENROUTER_MODEL` for OpenRouter. Restart the server after changes.
+
+The model supplies the dialogue. If it reacts without asking a question on the first turn, the original question stays above the reply box. The game keeps written responses separate for backup mode.
 
 Each reply sends the name, text, current conversation, up to eight earlier claims and four rumours to the configured providers. Use fictional details. During local development, `LLM_CACHE=1` enables reuse of successful responses in the ignored `.llm-cache/` directory. Leave it unset to avoid saving local responses. Production never uses this cache.
 
@@ -85,7 +87,7 @@ See [Vercel’s GitHub deployment guide](https://vercel.com/docs/git/vercel-for-
 | `lib/relatives.ts` | Truth card, characters, dialogue, exaggerated retellings and ending lines |
 | `lib/llm.ts`, `app/api/reply/route.ts` | Server prompt, providers, timeouts, cache and request limits |
 | `lib/reply.ts` | Bounded context, answer validation and field repairs |
-| `lib/statement.ts`, `lib/dialogue.ts` | Topic and privacy checks, English fallbacks and rumour continuity |
+| `lib/dialogue.ts` | Sentence limits, initial pronoun agreement and neutral text for unusable gossip |
 | `scripts/eval.mts` | Numbered classification checks against live providers |
 | `lib/hall.ts` | Coordinates, navigation, patrols, visibility and encounters |
 | `lib/draw.ts` | Canvas 2D floor, guests, cones and player |
