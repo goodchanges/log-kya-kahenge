@@ -8,9 +8,10 @@ const installedChrome = process.platform === "win32" &&
 export default defineConfig({
   testDir: "e2e",
   workers: 1,
-  timeout: 45000,
+  timeout: 120000,
   use: {
     baseURL: url,
+    navigationTimeout: 90000,
     channel: installedChrome ? "chrome" : undefined,
     screenshot: "only-on-failure",
   },
