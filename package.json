@@ -2,11 +2,13 @@
   "name": "log-kya-kahenge",
   "version": "0.1.0",
   "private": true,
+  "type": "module",
   "scripts": {
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
     "test": "vitest run",
+    "eval": "node --env-file-if-exists=.env.local scripts/eval.mts",
     "test:e2e": "playwright test"
   },
   "dependencies": {
