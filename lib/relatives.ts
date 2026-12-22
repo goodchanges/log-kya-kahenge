@@ -37,6 +37,7 @@ export interface Reply extends Gossip {
   response: string;
   contradiction?: boolean;
   writtenAdmission?: boolean;
+  admitsTruth?: boolean;
 }
 
 function option(tactic: Tactic, line: string, response: string, rumour: string,

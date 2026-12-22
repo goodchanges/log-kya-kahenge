@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { generateReply } from "../lib/llm";
+import { generateReply, systemPrompt } from "../lib/llm";
 import { asReply, requestFor, validateAnswer, validRequest, type ReplyRequest } from "../lib/reply";
 import { newGame, reduceGame, settings } from "../lib/rules";
 import { POST } from "../app/api/reply/route";
@@ -7,7 +7,7 @@ import { POST } from "../app/api/reply/route";
 const opening = reduceGame(newGame("Sam"), { type: "start", who: "sharma" });
 const input = requestFor(opening, "I joined Google last week.");
 const answer = {
-  tactic: "lie", reply: "Google! Does Rohan know?", claim: "Works at Google", contradicts: null,
+  tactic: "lie", admitsTruth: false, reply: "Google! Does Rohan know?", claim: "Works at Google", contradicts: null,
   rumour: "Sam runs Google!", nextOpener: "Is it true you run Google?", mood: "shocked",
 } as const;
 
@@ -32,140 +32,101 @@ describe("bounded context and conservative repairs", () => {
 
   it("repairs a bad mood, missing claim, missing rumour and unknown contradiction", () => {
     const result = validateAnswer({ tactic: "lie", reply: "Wow!", mood: "happy", contradicts: "unknown" }, input);
-    expect(result).toMatchObject({ claim: input.text, mood: "suspicious", rumour: "Sam has an offer from Google!", contradicts: null });
+    expect(result).toMatchObject({ claim: input.text, mood: "suspicious", rumour: "Sam said something, and now everyone is discussing it.", contradicts: null });
     expect(validateAnswer({ ...answer, claim: null }, input)?.claim).toBe(input.text);
     expect(validateAnswer({ ...answer, claim: 123, tactic: "honest" }, input)?.claim).toBeNull();
   });
 
-  it("trims at sentence and word boundaries", () => {
-    const result = validateAnswer({ ...answer, reply: "Really? " + "well ".repeat(45),
-      claim: "word ".repeat(30), rumour: "news ".repeat(30) }, input)!;
-    expect(result.reply).toBe("Really?");
+  it("fits whole sentences, preserves multiple short sentences and adds punctuation", () => {
+    const long = "more detail ".repeat(24);
+    const result = validateAnswer({ ...answer, reply: "Really? Very nice! " + long,
+      claim: "word ".repeat(30), rumour: "Sam is first. By a mile! " + long, nextOpener: "How? " + long }, input)!;
+    expect(result.reply).toBe("Really? Very nice!");
+    expect(result.rumour).toBe("Sam is first. By a mile!");
+    expect(result.nextOpener).toBe("How?");
     expect(result.claim).toBe("word ".repeat(24).trim() + "…");
-    expect(result.rumour).toBe("Sam has an offer from Google!");
+    expect(validateAnswer({ ...answer, reply: "No way", rumour: "Sam said “maybe!”", nextOpener: "When" }, input))
+      .toMatchObject({ reply: "No way.", rumour: "Sam said “maybe!”", nextOpener: "When?" });
   });
 
-  it.each([undefined, "", "Uncle told me everything", "Did Pinky call?", "x".repeat(161)])(
-    "generates a generic rumour question for %s", nextOpener => {
+  it("never replaces a single uncuttable sentence or makes the next request invalid", () => {
+    const long = "Sam is testing " + "so many ".repeat(40) + "sofas!";
+    const model = { ...answer, reply: long, rumour: long, nextOpener: long.replace("!", "?") };
+    const result = validateAnswer(model, input)!;
+    expect(result).toEqual(model);
+    const done = reduceGame(opening, { type: "reply", reply: asReply(input, result) });
+    const next = reduceGame({ ...done, grace: 0 }, { type: "start", who: "pinky" });
+    expect(next.rumours[0].rumour).toBe(long);
+    expect(validRequest(requestFor(next, "Indeed."))).toBe(true);
+  });
+
+  it.each([undefined, " ", "क्या बात है", "I asked Verma Uncle.", "Did Pinky call?", "Bua ji told me!"])(
+    "uses the neutral question for an unusable opener or named relative: %s", nextOpener => {
       const result = validateAnswer({ ...answer, nextOpener }, input)!;
-      expect(result.nextOpener).toContain(answer.rumour);
-      expect(result.nextOpener.endsWith("?")).toBe(true);
-      expect(result.nextOpener.length).toBeLessThanOrEqual(160);
+      expect(result.nextOpener).toBe("What is this I'm hearing about you, Sam?");
+      expect(result.rumour).toBe(answer.rumour);
     });
 
-  it("keeps the employer through a playful dodge, even if the model forgot it", () => {
+  it("rejects Devanagari replies and falls back only for the affected gossip field", () => {
+    expect(validateAnswer({ ...answer, reply: "बहुत अच्छा" }, input)).toBeNull();
+    const result = validateAnswer({ ...answer, rumour: "समाचार" }, input)!;
+    expect(result.rumour).toBe("Sam said something, and now everyone is discussing it.");
+    expect(result.nextOpener).toBe(answer.nextOpener);
+  });
+
+  it("keeps model wording across validation passes, even with a different employer in history", () => {
     const context: ReplyRequest = {
-      ...input, relative: "verma", heard: true, text: "The dessert is my new project.",
-      claims: [{ id: "c1", topic: "job", claim: "I start at TCS on Monday" }],
-      rumours: ["Sam has an offer from TCS!"],
+      ...input, text: "My real job is testing every sofa in this hall.", heard: true,
+      claims: [{ id: "c1", topic: "job", claim: "I joined Infosys." }], rumours: ["Sam starts at Infosys!"],
     };
-    const raw = { ...answer, tactic: "joke", reply: "A sweet promotion! Who gets the first bite?",
-      rumour: "Sam started a bakery.", nextOpener: "How is the party?" };
-    const next = validateAnswer(raw, context)!;
-    expect(next.rumour).toContain("running TCS");
-    expect(next.nextOpener).toContain("TCS");
-    const third = validateAnswer(raw, { ...context, rumours: [...context.rumours, next.rumour] })!;
-    expect(third.rumour).toContain("bought TCS");
-    expect(third.nextOpener).toContain("TCS");
-    expect(validateAnswer(raw, { ...context, heard: false })?.rumour).toBe(raw.rumour);
-  });
-
-  it("repairs Hindi lines to English, keeps the tactic and finishes the sentence", () => {
-    const raw = { ...answer, reply: "Arre beta tum kya kar rahe ho?", rumour: "Sab log keh rahe hain ki Sam ne Google kharid liya",
-      nextOpener: "Tum Google ke CEO ho kya?" };
-    const next = validateAnswer(raw, input)!;
-    expect(next.tactic).toBe("lie");
-    expect(next.reply).toBe("Wonderful! I’ll tell just one person.");
-    expect(next.rumour).toBe("Sam has an offer from Google!");
-    expect(next.nextOpener).toContain(next.rumour);
-    expect(validateAnswer(next, input)).toEqual(next);
-    expect(validateAnswer({ ...raw, reply: "Beta, what a surprise!" }, input)?.reply).toBe("Beta, what a surprise!");
-  });
-
-  it("rejects an unrelated opener and avoids cutting through a sentence", () => {
-    const result = validateAnswer({ ...answer, reply: "a".repeat(200),
-      rumour: "Sam runs Google. " + "breaking news ".repeat(12), nextOpener: "Did you get here early?" }, input)!;
-    expect(result.rumour).toBe("Sam runs Google.");
-    expect(result.nextOpener).toContain("Google");
-    expect(result.reply.endsWith(".")).toBe(true);
-    expect(result.reply).not.toContain("aaaa");
+    const model = { ...answer, tactic: "joke", claim: null, reply: "Arre, I can hum the theme tune.",
+      rumour: "Sam is now the official sofa tester for every event venue.",
+      nextOpener: "Are you paid by the cushion?" };
+    const result = validateAnswer(model, context);
+    expect(result).toEqual(model);
+    expect(validateAnswer(result, context)).toEqual(model);
+    expect(validateAnswer({ ...model, reply: "Aapke favourite dish?" }, context)?.reply).toBe("Aapke favourite dish?");
   });
 
   it.each([
-    ["marriage", "Our ceremony is in March.", "lie", "March"],
-    ["masters", "I will start at Oxford this autumn.", "lie", "Oxford"],
-    ["marks", "My CGPA is 9.4 this year.", "lie", "9.4"],
-    ["marriage", "My true love is biryani.", "joke", "biryani"],
-    ["masters", "I am studying the effect of extra cake.", "joke", "cake"],
-    ["marks", "I came first in the race for the buffet.", "joke", "buffet"],
-  ] as const)("keeps the main detail in %s gossip instead of introducing an employer: %s", (topic, text, tactic, detail) => {
-    const context = { ...input, topic, text };
-    const result = validateAnswer({ tactic, reply: "I must tell everyone.",
-      rumour: "Hired by Google, then running it, then buying it.",
-      nextOpener: "When did you buy Google?" }, context)!;
-    expect(result.tactic).toBe(tactic);
-    expect(result.rumour).toContain(detail);
-    expect(result.rumour).not.toContain("Google");
-    expect(result.rumour.length).toBeLessThan(80);
-    expect(result.rumour).toMatch(/[.!?]$/);
-    expect(result.nextOpener).toContain(result.rumour);
-    expect(validateAnswer(result, context)).toEqual(result);
+    ["She will start at Infosys next Monday and get a promotion on her first day.",
+      "Sam will start at Infosys next Monday and get a promotion on her first day."],
+    ["He has a new plan!", "Sam has a new plan!"],
+    ["They are in charge.", "Sam is in charge."],
+    ["They have been promoted.", "Sam has been promoted."],
+    ["They were late.", "Sam was late."],
+    ["They run the hall.", "Sam runs the hall."],
+    ["I am retired.", "Sam is retired."],
+    ["I got the job.", "Sam got the job."],
+    ["I don't work weekends.", "Sam doesn't work weekends."],
+    ["I'm working late.", "Sam is working late."],
+    ["They’ve left!", "Sam has left!"],
+    ["Your wedding is next.", "Sam's wedding is next."],
+    ["They work and live overseas.", "They work and live overseas."],
+    ["I made my own invitation.", "I made my own invitation."],
+    ["Shelby has news.", "Shelby has news."],
+    ["“She did it!” said Sam.", "“She did it!” said Sam."],
+  ])("only repairs a safe leading subject in %s", (rumour, expected) => {
+    const result = validateAnswer({ ...answer, rumour }, input)!;
+    expect(result).toEqual({ ...answer, rumour: expected });
+    expect(validateAnswer(result, input)).toEqual(result);
   });
 
-  it("keeps each new story bigger and keeps the updated detail through a second turn", () => {
-    const context: ReplyRequest = { ...input, text: "Just here for dessert.", heard: true, turn: 2,
-      claims: [{ id: "c1", topic: "job", claim: "I am joining TCS." }],
-      rumours: ["Sam has an offer from TCS!"] };
-    const stale = { tactic: "deflect", reply: "Aapke favourite dish?",
-      rumour: "Sam has started working at TCS this Monday.", nextOpener: "Was Monday the first day at TCS?" };
-    const result = validateAnswer(stale, context)!;
-    expect(result.tactic).toBe("deflect");
-    expect(result.reply).not.toContain("Aapke");
-    expect(result.nextOpener).toContain("CV");
-    expect(result.rumour).toContain("running TCS");
-    expect(result.nextOpener).toContain(result.rumour);
-    expect(validateAnswer(result, context)).toEqual(result);
-    const skip = { ...context, rumours: ["TCS already says Sam is the CEO!"] };
-    expect(validateAnswer(stale, skip)?.rumour).toContain("bought TCS");
-  });
-
-  it("keeps a refusal private and stops repeating the job claim after a correction", () => {
-    const context: ReplyRequest = { ...input, heard: true, text: "Can we leave my work situation out of dinner, please?",
-      claims: [{ id: "c1", topic: "job", claim: "I work at TCS" }], rumours: ["Sam joined TCS."] };
-    const model = { ...answer, tactic: "honest", rumour: "Sam got a job at TCS.", nextOpener: "When did you join TCS?" };
-    const privacy = validateAnswer(model, context)!;
-    expect(privacy.rumour).toContain("vow of silence");
-    expect(privacy.nextOpener).toContain(privacy.rumour);
-    const correction = { ...context, text: "I made up the offer. I'm still job hunting after three rejections." };
-    const retract = validateAnswer({ ...model, contradicts: "c1" }, correction)!;
-    expect(retract.rumour).toContain("withdraw the TCS story");
-    expect(retract.nextOpener).toContain(retract.rumour);
-    for (const tactic of ["deflect", "lie"]) {
-      expect(validateAnswer({ ...model, tactic }, correction)?.tactic).toBe(tactic);
+  it("uses a literal boolean admission only for honest replies", () => {
+    for (const admitsTruth of [undefined, false, 1, "true", null]) {
+      expect(validateAnswer({ ...answer, tactic: "honest", admitsTruth }, input)?.admitsTruth).toBe(false);
     }
+    expect(validateAnswer({ ...answer, tactic: "joke", admitsTruth: true }, input)?.admitsTruth).toBe(false);
+    expect(validateAnswer({ ...answer, tactic: "honest", admitsTruth: true }, input)?.admitsTruth).toBe(true);
   });
 
-  it("requires the opener to mention the promotion, even when the company matches", () => {
-    const result = validateAnswer({ ...answer, nextOpener: "Is the food good at Google?" }, input)!;
-    expect(result.nextOpener).toContain("Sam runs Google!");
-  });
-
-  it("keeps a repaired privacy reply in English without pressing for the same information", () => {
-    const context = { ...input, text: "Could we skip this subject?" };
-    const result = validateAnswer({ tactic: "deflect", reply: "Aapke favourite dish?" }, context)!;
-    expect(result.reply).toBe("Fair enough. Shall we talk about the food?");
-    expect(result.tactic).toBe("deflect");
-    expect(result.nextOpener).toContain("Am I allowed to know that?");
-    expect(validateAnswer(result, context)).toEqual(result);
-  });
-
-  it("adds the written follow-up only while the conversation continues", () => {
-    const joke = { ...answer, tactic: "joke", reply: "Nice try. " + "ha ".repeat(60) };
-    const first = validateAnswer(joke, input)!;
-    expect(first.reply).toMatch(/what do I tell everyone about your job\?$/);
-    expect(first.reply.length).toBeLessThanOrEqual(180);
-    expect(validateAnswer(joke, { ...input, turn: 2 })?.reply).not.toContain("Accha");
-    expect(validateAnswer({ ...answer, reply: "Really." }, { ...input, relative: "bua", turn: 2 })?.reply).toContain("Accha");
+  it("uses the original question after a reaction and sends only the actual dialogue as history", () => {
+    const result = validateAnswer({ ...answer, tactic: "joke", claim: null, reply: "Now that's a career!" }, input)!;
+    const next = reduceGame(opening, { type: "reply", reply: asReply(input, result) });
+    expect(next.feedback?.text).toBe(result.reply);
+    expect(next.active?.question).toBe(opening.active?.question);
+    expect(requestFor(next, "Thanks").conversation.map(m => m.text))
+      .toEqual([opening.active?.question, input.text, result.reply]);
   });
 
   it("links claims by stable id, charges only a lying contradiction and accepts a correction", () => {
@@ -176,7 +137,7 @@ describe("bounded context and conservative repairs", () => {
     expect(req.claims).toEqual([{ id: "c1", topic: "job", claim: answer.claim }]);
     expect(req.rumours).toEqual([answer.rumour]);
     const respond = (tactic: string) => reduceGame(next, { type: "reply",
-      reply: asReply(req, validateAnswer({ ...answer, contradicts: "c1", tactic }, req)!) });
+      reply: asReply(req, validateAnswer({ ...answer, contradicts: "c1", admitsTruth: true, tactic }, req)!) });
     expect(respond("lie").replies.at(-1)).toMatchObject({ cost: 15, reason: "Contradiction" });
     expect(respond("honest")).toMatchObject({ lies: [], battery: 85 });
     expect(respond("joke").battery).toBe(95);
@@ -184,6 +145,16 @@ describe("bounded context and conservative repairs", () => {
     const bua = reduceGame({ ...g, minute: settings.openMinute }, { type: "bua" });
     expect(bua.readOut[0].claim).toBe(answer.claim);
     expect(bua.active?.question).toBe(answer.nextOpener);
+  });
+
+  it("preserves each Bua ji reaction through repeated attempts with no follow-up question", () => {
+    const talk = reduceGame({ ...newGame(), minute: settings.openMinute }, { type: "bua" });
+    const first = reduceGame(talk, { type: "reply", reply: asReply(input, { ...answer, reply: "Interesting!" }) });
+    const req = requestFor(first, "And a second job!");
+    const second = reduceGame(first, { type: "reply", reply: asReply(req, { ...answer, reply: "Very interesting!" }) });
+    expect(second.active?.question).toBe(talk.active?.question);
+    expect(requestFor(second, "Actually...").conversation.map(m => m.text))
+      .toEqual([talk.active?.question, input.text, "Interesting!", req.text, "Very interesting!"]);
   });
 
   it("preserves the original typed line and generated follow-up, including Bua ji retries", () => {
@@ -242,20 +213,51 @@ describe("server failover and request limits without a live model", () => {
     expect(payload.messages[0].content).toContain("Rohan");
   });
 
-  it("tries 20B after a server error, then parses fenced JSON from OpenRouter", async () => {
-    mock.mockResolvedValueOnce(new Response("do not log", { status: 503 }))
+  it("keeps the truth private, separates privacy from admissions and gives Rohan a promotion", () => {
+    const prompt = systemPrompt("pinky");
+    expect(prompt).toContain("do NOT know the truth card");
+    expect(prompt).toContain("Rohan was just promoted");
+    expect(prompt).toContain("postponing");
+    expect(prompt).toContain("admitsTruth");
+    expect(prompt).toContain("third person");
+    expect(prompt).not.toContain("Can we talk about this another day?");
+  });
+
+  it("tries Qwen first on a Groq error, then 20B and finally OpenRouter", async () => {
+    mock.mockResolvedValueOnce(success("bad JSON")).mockResolvedValueOnce(new Response("do not log", { status: 503 }))
       .mockResolvedValueOnce(success("bad JSON")).mockResolvedValueOnce(success("~~~json\n" + JSON.stringify(answer) + "\n~~~"));
     expect(await generateReply(input)).toMatchObject({ mode: "ai", model: "router-model", answer });
-    expect([model(0), model(1), model(2)]).toEqual(["openai/gpt-oss-120b", "openai/gpt-oss-20b", "router-model"]);
-    expect(mock.mock.calls[2][0]).toContain("openrouter.ai");
-    expect(JSON.parse(String(mock.mock.calls[2][1]?.body))).not.toHaveProperty("response_format");
+    expect([model(0), model(1), model(2), model(3)]).toEqual([
+      "openai/gpt-oss-120b", "qwen/qwen3.8-27b", "openai/gpt-oss-20b", "router-model",
+    ]);
+    expect(mock.mock.calls[1][0]).toContain("api.groq.com");
+    expect(JSON.parse(String(mock.mock.calls[1][1]?.body))).toMatchObject({
+      reasoning_effort: "none", response_format: { type: "json_object" }, max_completion_tokens: 1000,
+    });
+    expect(JSON.parse(String(mock.mock.calls[2][1]?.body)).reasoning_effort).toBe("low");
+    expect(mock.mock.calls[3][0]).toContain("openrouter.ai");
+    expect(JSON.parse(String(mock.mock.calls[3][1]?.body))).not.toHaveProperty("response_format");
     expect(console.warn).toHaveBeenCalledWith("[reply]", "HTTP 503");
     expect(console.warn).toHaveBeenCalledWith("[reply]", "invalid JSON");
   });
 
+  it("skips cooling models independently, returning to Qwen as soon as its cooldown ends", async () => {
+    mock.mockResolvedValueOnce(limited("90")).mockResolvedValueOnce(limited("30"))
+      .mockImplementation(async () => success());
+    expect(await generateReply(input)).toMatchObject({ model: "openai/gpt-oss-20b" });
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(await generateReply(input)).toMatchObject({ model: "openai/gpt-oss-20b" });
+    await vi.advanceTimersByTimeAsync(1);
+    expect(await generateReply(input)).toMatchObject({ model: "qwen/qwen3.8-27b" });
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(await generateReply(input)).toMatchObject({ model: "openai/gpt-oss-120b" });
+    expect(mock).toHaveBeenCalledTimes(6);
+  });
+
   it("reports rejected fields and truncation, returns only scripted mode on exhaustion", async () => {
     mock.mockResolvedValueOnce(success('{"tactic":"win"}')).mockResolvedValueOnce(success('{"tactic":"honest"}'))
-      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "{" }, finish_reason: "length" }] }));
+      .mockResolvedValueOnce(Response.json({ choices: [{ message: { content: "{" }, finish_reason: "length" }] }))
+      .mockResolvedValueOnce(success("bad JSON"));
     expect(await generateReply(input)).toEqual({ mode: "scripted" });
     for (const reason of ["invalid tactic", "invalid reply", "truncated output"]) {
       expect(console.warn).toHaveBeenCalledWith("[reply]", reason);
@@ -270,7 +272,7 @@ describe("server failover and request limits without a live model", () => {
     await vi.advanceTimersByTimeAsync(1);
     await generateReply(input);
     expect([model(0), model(1), model(2), model(3)]).toEqual([
-      "openai/gpt-oss-120b", "openai/gpt-oss-20b", "openai/gpt-oss-20b", "openai/gpt-oss-120b",
+      "openai/gpt-oss-120b", "qwen/qwen3.8-27b", "qwen/qwen3.8-27b", "openai/gpt-oss-120b",
     ]);
   });
 
@@ -279,7 +281,7 @@ describe("server failover and request limits without a live model", () => {
     await generateReply(input);
     await vi.advanceTimersByTimeAsync(5000);
     await generateReply(input);
-    expect(model(2)).toBe("openai/gpt-oss-20b");
+    expect(model(2)).toBe("qwen/qwen3.8-27b");
   });
 
   it("aborts attempts at 7, 14 and 20 seconds even for a stalled body", async () => {
@@ -310,6 +312,20 @@ describe("server failover and request limits without a live model", () => {
       body: typeof body === "string" ? body : JSON.stringify(body),
     }));
   }
+
+  it("passes model dialogue and admission evidence through the real route unchanged", async () => {
+    const sofa = { ...answer, tactic: "joke", reply: "A soft landing!", claim: null,
+      rumour: "Sam is now the official sofa tester for every event venue.",
+      nextOpener: "Do the cushions pass inspection?" };
+    const admission = { ...answer, tactic: "honest", admitsTruth: true, contradicts: "c1", claim: "No job yet" };
+    mock.mockResolvedValueOnce(success(JSON.stringify(sofa))).mockResolvedValueOnce(success(JSON.stringify(admission)));
+    const data: ReplyRequest = { ...input, heard: true, turn: 2, text: "My real job is testing every sofa in this hall.",
+      claims: [{ id: "c1", topic: "job", claim: "I start at Infosys on Monday." }], rumours: ["Sam joined Infosys."] };
+    expect((await (await post(data, "127.0.0.5")).json()).answer).toEqual(sofa);
+    const correction = { ...data, text: "Okay fine, there is no Infosys. Nobody has hired me yet." };
+    expect((await (await post(correction, "127.0.0.5")).json()).answer).toEqual(admission);
+    expect(mock).toHaveBeenCalledTimes(2);
+  });
 
   it("limits bytes and requests per IP, with a safe no-key response", async () => {
     vi.stubEnv("GROQ_API_KEY", "");

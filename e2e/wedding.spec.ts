@@ -398,7 +398,7 @@ test("a model follow-up appears once, then a failed second reply leaves the draf
   expect(calls).toBe(2);
 });
 
-test("a dessert joke preserves the TCS claim and the next turn posts a bigger rumour", async ({ page }) => {
+test("a dessert joke preserves the TCS claim and the next turn posts the model's actual rumour", async ({ page }) => {
   const turns: Record<string, unknown>[] = [];
   await page.route("**/api/reply", async route => {
     turns.push(route.request().postDataJSON());
@@ -429,7 +429,7 @@ test("a dessert joke preserves the TCS claim and the next turn posts a bigger ru
   await expect(page.getByRole("status")).toContainText("Joke: battery −5");
   await expect(lastWord(page)).toHaveCount(0);
   await type("Which book would you recommend?");
-  await expect(lastWord(page).locator(".last-post p")).toContainText("running TCS");
+  await expect(lastWord(page).locator(".last-post p")).toHaveText("Sam started working at TCS.");
   await expect(lastWord(page)).not.toContainText("Coming clean");
   await expect(page.locator("meter")).toHaveAttribute("value", "90");
   expect(turns).toHaveLength(3);
@@ -437,4 +437,71 @@ test("a dessert joke preserves the TCS claim and the next turn posts a bigger ru
     turn: 2, heard: true, claims: [{ id: "c1", topic: "job", claim: "Starting at TCS on Monday." }],
     rumours: ["Sam has an offer from TCS!"],
   });
+});
+
+test("a reaction repeats the original question and the sofa story reaches the next guest verbatim", async ({ page }) => {
+  const rumour = "Sam is now the official sofa tester for every event venue.";
+  const nextOpener = "Do the cushions pass inspection?";
+  const reaction = "That sounds like a soft landing!";
+  let calls = 0;
+  await page.route("**/api/reply", async route => {
+    const first = ++calls === 1;
+    await route.fulfill({ json: { ...live, answer: {
+      ...live.answer, claim: null, tactic: "joke", admitsTruth: false,
+      reply: first ? reaction : "I hope they pay you by the cushion!", rumour, nextOpener,
+    } } });
+  });
+  await page.getByLabel("Your name").fill("Sam");
+  await greet(page, false, false);
+  const question = await conversation(page).locator("h2").innerText();
+  await replyBox(page).fill("I do my best work sitting down.");
+  await replyBox(page).press("Enter");
+  await expect(conversation(page).getByRole("status")).toContainText(reaction);
+  await expect(conversation(page).locator("h2")).toHaveText(question);
+  await expect(replyBox(page)).toBeEditable();
+  await expect(replyBox(page)).toHaveValue("");
+  await replyBox(page).fill("My real job is testing every sofa in this hall.");
+  await replyBox(page).press("Enter");
+  await expect(lastWord(page).locator("h2")).toHaveText("I hope they pay you by the cushion!");
+  await expect(lastWord(page).locator(".last-post p")).toHaveText(rumour);
+  await expect(page.getByRole("log")).toContainText(rumour);
+  await proceed(page);
+  await page.keyboard.down("ArrowRight");
+  await page.clock.runFor(6600);
+  await page.keyboard.up("ArrowRight");
+  await expect(speaker(page)).toHaveText("Pinky Didi");
+  await expect(conversation(page).locator("h2")).toHaveText("Oho, Sam! I’ve already saved a few profiles. " + nextOpener);
+  await expect(page.locator(".post[data-heard=true]")).toContainText(rumour);
+  expect(calls).toBe(2);
+});
+
+test("a verified admission clears the Infosys lie without local keyword matching", async ({ page }) => {
+  let calls = 0;
+  await page.route("**/api/reply", async route => {
+    const turn = ++calls === 1 ? {
+      tactic: "lie", claim: "Starts at Infosys on Monday", reply: "How quick!",
+      rumour: "She will start at Infosys next Monday and get a promotion on her first day.",
+      nextOpener: "Did you get promoted before lunch?",
+    } : {
+      tactic: "honest", admitsTruth: true, claim: "Nobody has hired me yet.", contradicts: "c1",
+      reply: "Thank you for telling me.", rumour: "Sam beat the family fact checkers!", nextOpener: "How did you do that?",
+    };
+    await route.fulfill({ json: { ...live, answer: { ...live.answer, ...turn } } });
+  });
+  await page.getByLabel("Your name").fill("Sam");
+  await greet(page, false, false);
+  await replyBox(page).fill("Infosys called, I start next Monday!");
+  await replyBox(page).press("Enter");
+  await expect(lastWord(page).locator(".last-post p")).toHaveText(
+    "Sam will start at Infosys next Monday and get a promotion on her first day.");
+  await proceed(page);
+  await page.keyboard.down("ArrowRight");
+  await page.clock.runFor(6600);
+  await page.keyboard.up("ArrowRight");
+  await expect(conversation(page)).toContainText("Did you get promoted before lunch?");
+  await replyBox(page).fill("Okay fine, there is no Infosys. Nobody has hired me yet.");
+  await replyBox(page).press("Enter");
+  await expect(lastWord(page).getByRole("status")).toHaveText("Honest: battery −15 · Coming clean");
+  await expect(page.locator("meter")).toHaveAttribute("value", "85");
+  expect(calls).toBe(2);
 });

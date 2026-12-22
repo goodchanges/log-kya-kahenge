@@ -1,4 +1,4 @@
-import { order, personalize, scripts, topics, type Reply, type Speaker, type Subject, type Tactic } from "./relatives.ts";
+import { order, topics, type Reply, type Speaker, type Subject, type Tactic } from "./relatives.ts";
 import { readableLines } from "./dialogue.ts";
 import type { Game } from "./rules";
 
@@ -17,6 +17,7 @@ export interface ReplyRequest {
 export interface Dialogue {
   reply: string;
   tactic: Tactic;
+  admitsTruth: boolean;
   claim: string | null;
   contradicts: string | null;
   rumour: string;
@@ -28,17 +29,21 @@ export type Result = { mode: "ai"; model: string; answer: Dialogue } | { mode: "
 export function requestFor(game: Game, text: string): ReplyRequest {
   const talk = game.active!;
   const conversation: ReplyRequest["conversation"] = [];
+  // Only bound the copy sent as context. The screen and recap keep the original text.
+  let reaction: string | undefined;
   for (const r of game.replies.filter(r => r.who === talk.who)) {
-    conversation.push({ speaker: "relative", text: personalize(r.question, game.name) });
+    conversation.push({ speaker: "relative", text: shorten(reaction ?? r.question, 300) });
     conversation.push({ speaker: "player", text: r.line });
+    // A repeated question on screen is a reminder, not another line spoken by the relative.
+    reaction = r.mood ? r.response : undefined;
   }
-  conversation.push({ speaker: "relative", text: personalize(talk.question, game.name) });
+  conversation.push({ speaker: "relative", text: shorten(reaction ?? talk.question, 300) });
   return {
     relative: talk.who, topic: talk.topic, turn: talk.turns ? 2 : 1,
     name: game.name, text: text.trim(), conversation,
     claims: game.replies.flatMap(r => r.claim ? [{ id: r.id, topic: r.topic, claim: r.claim }] : []).slice(-8),
     heard: !!talk.heard,
-    rumours: game.rumours.slice(-4).map(post => personalize(post.rumour, game.name)),
+    rumours: game.rumours.slice(-4).map(post => shorten(post.rumour, 120)),
   };
 }
 
@@ -46,7 +51,7 @@ export function asReply(input: ReplyRequest, answer: Dialogue): Reply {
   return {
     tactic: answer.tactic, line: input.text, claim: answer.claim, response: answer.reply,
     contradiction: answer.tactic === "lie" && answer.contradicts !== null,
-    contradicts: answer.contradicts, mood: answer.mood,
+    contradicts: answer.contradicts, admitsTruth: answer.admitsTruth, mood: answer.mood,
     rumour: answer.rumour, nextOpening: answer.nextOpener,
   };
 }
@@ -100,15 +105,14 @@ export function validateAnswer(raw: unknown, input: ReplyRequest,
   const data = raw && typeof raw === "object" ? raw as Record<string, unknown> : {};
   const tactic = tactics.find(t => t === data.tactic);
   if (!tactic) { invalid?.("tactic"); return null; }
-  const text = clean(data.reply);
-  if (!text) { invalid?.("reply"); return null; }
+  const lines = readableLines(input.name, clean(data.reply), clean(data.rumour), clean(data.nextOpener));
+  if (!lines.reply) { invalid?.("reply"); return null; }
 
   const summary = clean(data.claim);
   const claim = tactic === "lie" && (!summary || summary === input.text)
     ? input.text : shorten(summary, 120) || null;
-  const lines = readableLines(input, tactic, text, clean(data.rumour), clean(data.nextOpener));
   return {
-    ...lines, tactic, claim,
+    ...lines, tactic, claim, admitsTruth: tactic === "honest" && data.admitsTruth === true,
     mood: data.mood === "pleased" || data.mood === "shocked" ? data.mood : "suspicious",
     contradicts: input.claims.find(c => c.id === data.contradicts)?.id ?? null,
   };

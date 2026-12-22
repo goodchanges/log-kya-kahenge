@@ -1,6 +1,5 @@
-import { statement } from "./statement";
 import {
-  bua, friendly, phone, relatives, retell, scripts, topics,
+  bua, friendly, personalize, phone, relatives, retell, scripts, topics,
   type Gossip, type Regular, type Reply, type Speaker, type Subject,
 } from "./relatives";
 
@@ -115,7 +114,7 @@ function startRegular(game: Game, who: Regular): Game {
   if (!topic) {
     return { ...game, met, grace: settings.graceSeconds, feedback: { who, text: friendly, effect: "No cost" } };
   }
-  const question = relatives[who].intro + " " + (heard?.nextOpening ?? scripts[topic].opening);
+  const question = personalize(relatives[who].intro, game.name) + " " + (heard?.nextOpening ?? scripts[topic].opening);
   return { ...game, met, feedback: null, active: { who, topic, turns: 0, question, heard: heard?.rumour } };
 }
 
@@ -133,14 +132,9 @@ function startBua(game: Game): Game {
   };
 }
 
-// A tactic describes how the player replied. It is not evidence of an admission.
-// Check the player's words, never the model's paraphrase or the relative's rumour.
 function admissions(game: Game, topic: Subject, reply: Reply): Lie[] {
-  if (reply.tactic !== "honest") return [];
-  const { privacy, factual } = statement(topic, reply.line);
-  const statedTruth = reply.writtenAdmission || (!privacy && factual);
-  if (!statedTruth && privacy) return [];
-  return game.lies.filter(lie => (statedTruth && lie.topic === topic) || lie.id === reply.contradicts);
+  if (reply.tactic !== "honest" || !(reply.writtenAdmission || reply.admitsTruth === true)) return [];
+  return game.lies.filter(lie => lie.topic === topic || lie.id === reply.contradicts);
 }
 
 function price(game: Game, reply: Reply, comingClean: boolean): [number, string] {
@@ -160,7 +154,13 @@ function finish(game: Game, convo: Conversation, gossip: Gossip, called = false)
   const said = game.replies.filter(r => r.who === who).map(r => r.line);
   if (called) said.push(phone.line);
   const drawsCompany = !isBua && (called || game.replies.at(-1)?.tactic !== "honest");
-  const post: Rumour = { who, topic, said, drawsCompany, rumour: gossip.rumour, nextOpening: gossip.nextOpening };
+  // Only authored lines use template placeholders. Model dialogue is literal text.
+  const written = called || !game.replies.at(-1)?.mood;
+  const post: Rumour = {
+    who, topic, said, drawsCompany,
+    rumour: written ? personalize(gossip.rumour, game.name) : gossip.rumour,
+    nextOpening: written ? personalize(gossip.nextOpening, game.name) : gossip.nextOpening,
+  };
   const minute = Math.min(settings.closeMinute,
     game.minute + (isBua ? 0 : settings.conversationMinutes));
   return {
@@ -190,8 +190,9 @@ function answer(game: Game, convo: Conversation, reply: Reply): Game {
   const done = !battery || (isBua ? accepted :
     turns + 1 >= settings.replyLimit || ["lie", "honest", "rude"].includes(tactic));
   const generated = reply.mood !== undefined;
-  const text = generated ? (done ? reply.response : "") :
-    isBua ? (accepted ? bua.aside : bua.retry) : reply.response;
+  const asks = generated && !done && reply.response.includes("?");
+  const text = generated ? (asks ? "" : reply.response) :
+    personalize(isBua ? (accepted ? bua.aside : bua.retry) : reply.response, game.name);
   const updated: Game = {
     ...game, battery,
     replies: [...game.replies, {
@@ -206,7 +207,7 @@ function answer(game: Game, convo: Conversation, reply: Reply): Game {
     const gossip = !generated && tactic === "lie" ? retell(topic, count, reply) : reply;
     return finish(updated, convo, gossip);
   }
-  const question = generated ? reply.response : isBua ? convo.question : scripts[topic].followUp;
+  const question = asks ? reply.response : generated || isBua ? convo.question : scripts[topic].followUp;
   return { ...updated, active: { ...convo, question, turns: turns + 1 } };
 }
 

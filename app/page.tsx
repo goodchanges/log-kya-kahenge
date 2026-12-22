@@ -83,7 +83,7 @@ function Ending({ game, replay }: { game: Game; replay: () => void }) {
         <tbody>{game.rumours.map(post => <tr key={post.who}>
           <td><strong>To {relatives[post.who].name}</strong>
             {post.said.map((line, i) => <div key={i}>“{line}”</div>)}</td>
-          <td>{personalize(post.rumour, game.name)}</td>
+          <td>{post.rumour}</td>
         </tr>)}</tbody>
       </table>
       <button className="primary" onClick={replay}>Play again <Icon name="arrow"/></button>
@@ -104,7 +104,7 @@ function Feedback({ game }: { game: Game }) {
   const fb = game.feedback;
   if (!fb) return null;
   return <div className="feedback" role="status">
-    <strong>{fb.effect}</strong> {personalize(fb.text, game.name)}
+    <strong>{fb.effect}</strong> {game.active ? fb.text : personalize(fb.text, game.name)}
   </div>;
 }
 
@@ -171,7 +171,7 @@ function Conversation({ game, choose, submit, waiting }: {
       <small>{isBua ? "Final question" : `Reply ${talk.turns + 1} / ${settings.replyLimit}`}</small></div>
     {isBua && !talk.turns && <><p>{personalize(bua.intro, game.name)}</p><Lies game={game}/></>}
     <Feedback game={game}/>
-    <h2>{personalize(talk.question, game.name)}</h2>
+    <h2>{talk.question}</h2>
     {fallback ? <>
       <div className="backup" role="alert"><strong>Backup mode</strong>
         <span>The relatives' network is down (AI limit reached). Pick a reply instead</span>
@@ -210,11 +210,11 @@ function LastWord({ game, dismiss }: { game: Game; dismiss: () => void }) {
       <span style={{ color: person.color }}>{person.name}</span>
       <small>Clock paused</small>
     </div>
-    <h2>{personalize(feedback.text, game.name)}</h2>
+    <h2>{feedback.text}</h2>
     <strong className="closing-cost" role="status">{feedback.effect}</strong>
     <div className="last-post">
       <div><Icon name="chat"/>{person.name} in the Family Group</div>
-      <p>{personalize(post.rumour, game.name)}</p>
+      <p>{post.rumour}</p>
     </div>
     <button ref={button} className="primary" onClick={dismiss}>Continue <Icon name="arrow"/></button>
   </section>;
@@ -233,7 +233,7 @@ function Group({ game }: { game: Game }) {
         data-heard={i === game.rumours.length - 1 && p.rumour === game.active?.heard}>
         {i === game.rumours.length - 1 && p.rumour === game.active?.heard && <small>They heard this!</small>}
         <strong style={{ color: relatives[p.who].color }}>{relatives[p.who].name}</strong>
-        {personalize(p.rumour, game.name)}
+        {p.rumour}
       </div>)}
     </div>
   </aside>;
