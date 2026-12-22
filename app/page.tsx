@@ -102,13 +102,14 @@ const thinking = {
   bua: "Bua ji checks the Family Group...",
 };
 
-function Conversation({ game, choose, submit, waiting }: {
+function Conversation({ game, choose, submit, waitingMessage }: {
   game: Game;
   choose: (r: Reply) => void;
   submit: (text: string) => Promise<boolean>;
-  waiting: boolean;
+  waitingMessage: string;
 }) {
   const talk = game.active!;
+  const waiting = !!waitingMessage;
   const [draft, setDraft] = useState("");
   const [fallback, setFallback] = useState(false);
   const [options] = useState(() => shuffled(scripts[talk.topic].options));
@@ -170,7 +171,7 @@ function Conversation({ game, choose, submit, waiting }: {
     <h2 id="question">{talk.question}</h2>
     {fallback ? <>
       <div className="backup" role="alert"><strong>Backup mode</strong>
-        <span>The relatives' network is down (AI limit reached). Pick a reply instead</span>
+        <span>No answer yet. Pick a written reply to keep playing.</span>
       </div>
       <p className="unsent">Unsent draft · {draft}</p>
       <div className="choices">{options.map((o, i) =>
@@ -187,7 +188,7 @@ function Conversation({ game, choose, submit, waiting }: {
         </button>
       </div>
       <div className="reply-hint" aria-live="polite">
-        <span>{waiting ? thinking[talk.who] : "Enter to send · English or Hinglish"}</span>
+        <span>{waitingMessage || "Enter to send · English or Hinglish"}</span>
         <span>{draft.length}/200</span>
       </div>
     </form>}
@@ -237,7 +238,7 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
   const truth = useRef<HTMLDialogElement>(null);
   const [status, setStatus] = useState("");
   const pending = useRef<AbortController | null>(null);
-  const [waiting, setWaiting] = useState(false);
+  const [waitingMessage, setWaitingMessage] = useState("");
   // The reducer has resolved the turn. Show the last line before resuming
   // the hall or revealing a terminal result, including the time charge.
   const [closingMinute, setClosingMinute] = useState<number | null>(null);
@@ -257,8 +258,9 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
     if (pending.current || !current.active) return true;
     const controller = new AbortController();
     pending.current = controller;
-    setWaiting(true);
-    const timer = window.setTimeout(() => controller.abort(), 22_000);
+    setWaitingMessage(thinking[current.active.who]);
+    const slow = window.setTimeout(() => setWaitingMessage("Still thinking… Written replies coming soon."), 4_000);
+    const timer = window.setTimeout(() => controller.abort(), 12_000);
     try {
       const input = requestFor(current, text);
       const res = await fetch("/api/reply", {
@@ -274,9 +276,10 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
     } catch {
       return false;
     } finally {
+      window.clearTimeout(slow);
       window.clearTimeout(timer);
       pending.current = null;
-      setWaiting(false);
+      setWaitingMessage("");
     }
   }
 
@@ -423,7 +426,7 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
       </div>
       <button onClick={() => { session.keys.clear(); truth.current?.showModal(); }}><Icon name="card"/>Truth card <kbd>T</kbd></button>
       <button className="call" onClick={() => send({ type: "phone" })}
-        disabled={waiting || !game.active || !game.calls || game.active.who === "bua"}
+        disabled={!!waitingMessage || !game.active || !game.calls || game.active.who === "bua"}
         title="Leave this conversation for free. All sight cones grow by 25%.">
         <Icon name="phone"/>{game.calls ? "Fake call" : "Call used"} <kbd>F</kbd></button>
       <button className="sound" aria-label="Sound" aria-pressed={soundOn}
@@ -436,7 +439,7 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
         <div className="hall">
           <canvas width={width} height={height} ref={canvas} aria-label="Wedding hall. Move with arrow keys, WASD or tap to walk right to Dadi."/>
         </div>
-        {closingMinute !== null ? <LastWord game={game} dismiss={dismiss}/> : game.active ? <Conversation key={game.active.who} game={game} submit={submit} waiting={waiting}
+        {closingMinute !== null ? <LastWord game={game} dismiss={dismiss}/> : game.active ? <Conversation key={game.active.who} game={game} submit={submit} waitingMessage={waitingMessage}
           choose={reply => send({ type: "reply", reply })}/> :
           <div className="instructions"><strong>{status}</strong>
             {game.feedback && (game.feedback.text === bua.early || game.feedback.effect === "No cost") && <Feedback game={game}/>}

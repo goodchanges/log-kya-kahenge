@@ -41,7 +41,7 @@ The model supplies the dialogue. If it reacts without asking a question on the f
 
 Each reply sends the name, text, current conversation, up to eight earlier claims and four rumours to the configured providers. Use fictional details. During local development, `LLM_CACHE=1` enables reuse of successful responses in the ignored `.llm-cache/` directory. Leave it unset to avoid saving local responses. Production never uses this cache.
 
-Requests are limited to 8 KB and 15 per IP per rolling minute per running server instance. The IP limit and model cooldowns are in memory. Separate server instances do not share these counters. After a 429 the server follows Retry-After, defaulting to 60 seconds. It allows up to 7 seconds per provider and 20 seconds overall. If all fail, the unsent draft stays visible while you choose a written reply. The next conversation tries AI again.
+Requests are limited to 8 KB and 15 per IP per rolling minute per running server instance. The IP limit and model cooldowns are in memory. Separate server instances do not share these counters. After a 429 the server follows Retry-After, defaulting to 60 seconds. The server allows up to 4 seconds per model and 10 seconds overall. The browser updates the thinking message after 4 seconds. If the request fails or 12 seconds pass without an answer, the unsent draft stays visible while you choose a written reply. The next conversation tries AI again.
 
 ## Check classification with live providers
 

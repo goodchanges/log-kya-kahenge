@@ -216,6 +216,7 @@ describe("server failover and request limits without a live model", () => {
   it("keeps the truth private, separates privacy from admissions and gives Rohan a promotion", () => {
     const prompt = systemPrompt("pinky");
     expect(prompt).toContain("do NOT know the truth card");
+    expect(prompt).toContain("never reveal or hint at a truth card fact, even as a question, unless the player has already said that specific fact");
     expect(prompt).toContain("Rohan was just promoted");
     expect(prompt).toContain("postponing");
     expect(prompt).toContain("admitsTruth");
@@ -284,16 +285,28 @@ describe("server failover and request limits without a live model", () => {
     expect(model(2)).toBe("qwen/qwen3.8-27b");
   });
 
-  it("aborts attempts at 7, 14 and 20 seconds even for a stalled body", async () => {
-    mock.mockImplementation(() => new Promise(() => {}));
+  it("switches models after 4 seconds and accepts a fast second answer", async () => {
+    mock.mockImplementationOnce(() => new Promise(() => {})).mockResolvedValueOnce(success());
     const result = generateReply(input);
-    for (const [i, ms] of [7000, 7000, 6000].entries()) {
+    await vi.advanceTimersByTimeAsync(3_999);
+    expect(mock).toHaveBeenCalledTimes(1);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(mock.mock.calls[0][1]?.signal?.aborted).toBe(true);
+    expect(await result).toMatchObject({ mode: "ai", model: "qwen/qwen3.8-27b", answer });
+    expect(mock).toHaveBeenCalledTimes(2);
+  });
+
+  it("aborts attempts at 4, 8 and 10 seconds even for a stalled body", async () => {
+    mock.mockImplementation(async () => new Response(new ReadableStream()));
+    const result = generateReply(input);
+    for (const [i, ms] of [4_000, 4_000, 2_000].entries()) {
       await vi.advanceTimersByTimeAsync(ms - 1);
       expect(mock).toHaveBeenCalledTimes(i + 1);
       await vi.advanceTimersByTimeAsync(1);
       expect(mock.mock.calls[i][1]?.signal?.aborted).toBe(true);
     }
     expect(await result).toEqual({ mode: "scripted" });
+    expect(mock).toHaveBeenCalledTimes(3);
     expect(console.warn).toHaveBeenCalledWith("[reply]", "timeout");
   });
 

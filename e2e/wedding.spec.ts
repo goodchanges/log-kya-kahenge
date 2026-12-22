@@ -374,6 +374,76 @@ test("real text field, double Enter, plain text and the exact highlighted rumour
   });
 });
 
+test("five long rumours scroll inside the desktop chat and the cited rumour stays visible", async ({ page }) => {
+  await page.setViewportSize({ width: 1211, height: 768 });
+  const log = page.getByRole("log");
+  const rumours = Array.from({ length: 5 }, (_, i) =>
+    `Sam has reserved table ${i + 1} for the entire wedding band and all their cousins!`);
+  let turn = 0;
+  await page.route("**/api/reply", route => route.fulfill({ json: { ...live, answer: {
+    ...live.answer, tactic: turn === 4 ? "honest" : "rude", claim: null,
+    rumour: rumours[turn++], nextOpener: "Who else is at your table?",
+  } } }));
+  await greet(page, false, false);
+
+  const checkLayout = async () => {
+    const hall = (await page.locator(".hall").boundingBox())!;
+    const chat = (await page.locator("aside.group").boundingBox())!;
+    expect(Math.abs(chat.height - hall.height)).toBeLessThanOrEqual(10);
+    expect(await page.evaluate(() => document.documentElement.scrollHeight <= innerHeight && scrollY === 0)).toBe(true);
+  };
+  for (const [i, rumour] of rumours.entries()) {
+    if (i) {
+      const highlighted = log.locator(".post[data-heard=true] p");
+      await expect(highlighted).toHaveText(rumours[i - 1]);
+      await expect(highlighted).toBeInViewport({ ratio: 1 });
+      await checkLayout();
+    }
+    await replyBox(page).fill("That's my table.");
+    await replyBox(page).press("Enter");
+    await expect(log.locator(".post")).toHaveCount(i + 1);
+    const newest = log.locator(".post").last().locator("p");
+    await expect(newest).toHaveText(rumour);
+    await expect(newest).toBeInViewport({ ratio: 1 });
+    await checkLayout();
+    await proceed(page);
+    await checkLayout();
+    if (i === 4) break;
+    // Read older posts before the next guest calls out the latest one.
+    await log.evaluate(el => { el.scrollTop = 0; });
+    if (i < 3) await page.clock.fastForward(15_000);
+    else {
+      await page.clock.fastForward(30_000);
+      await page.keyboard.down("ArrowRight");
+      await page.clock.runFor(6_600);
+      await page.keyboard.up("ArrowRight");
+    }
+  }
+  expect(await log.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true);
+});
+
+test("a stalled reply updates at 4 seconds and offers written replies with the draft at 12", async ({ page }) => {
+  await page.route("**/api/reply", () => { /* Leave the request unanswered until the browser aborts it. */ });
+  await greet(page, false, false);
+  const draft = "Can we talk after dinner?";
+  const hint = page.locator(".reply-hint");
+  await replyBox(page).fill(draft);
+  await replyBox(page).press("Enter");
+  await page.clock.fastForward(3_999);
+  await expect(hint).toContainText("Sharma Aunty adjusts her glasses");
+  await page.clock.fastForward(1);
+  await expect(hint).toContainText("Still thinking");
+  await page.clock.fastForward(7_999);
+  await expect(replyBox(page)).toHaveValue(draft);
+  await expect(choices(page)).toHaveCount(0);
+  await page.clock.fastForward(1);
+  await expect(conversation(page).getByRole("alert")).toContainText("Backup mode");
+  await expect(page.locator(".unsent")).toContainText(draft);
+  await expect(choices(page)).toHaveCount(4);
+  await keyChoice(page, honest);
+  await proceed(page);
+});
+
 test("a model follow-up appears once, then a failed second reply leaves the draft unsent", async ({ page }) => {
   let calls = 0;
   await page.route("**/api/reply", async route => {

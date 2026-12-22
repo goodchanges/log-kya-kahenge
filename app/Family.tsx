@@ -27,7 +27,16 @@ function Messages({ game }: { game: Game }) {
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
     const el = list.current!;
-    el.scrollTop = el.scrollHeight;
+    const heard = el.querySelector<HTMLElement>('[data-heard="true"]');
+    if (!heard) {
+      el.scrollTop = el.scrollHeight;
+      return;
+    }
+    // Only scroll the chat. scrollIntoView can also move the page.
+    const post = heard.getBoundingClientRect();
+    const log = el.getBoundingClientRect();
+    if (post.bottom > log.bottom) el.scrollTop += post.bottom - log.bottom;
+    else if (post.top < log.top) el.scrollTop += post.top - log.top;
   }, [game.rumours.length, game.active?.source]);
   return <div ref={list} role="log" aria-label="Family Group rumours" tabIndex={0}>
     {!game.rumours.length && <p className="empty">All quiet… for now.</p>}

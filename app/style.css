@@ -411,6 +411,12 @@ td:last-child { background: #fff1c9; }
 .hud .call:enabled kbd { background: #08493e; }
 
 /* The chat stretches to the bottom of the hall. Its log scrolls independently. */
+@media (min-width: 931px) {
+  /* Keep the walking instructions below the row that sizes the chat. */
+  .play-area { row-gap: 0; }
+  .arena:has(.instructions) { display: contents; }
+  .instructions { grid-area: 2 / 1; }
+}
 .group {
   display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden;
   border: 2px solid #134a42; border-radius: 18px; background-color: #f8e7be;
@@ -420,7 +426,7 @@ td:last-child { background: #fff1c9; }
 .group h2 { background: #135e53; color: #fff9e0; padding: 14px 16px; font-size: 22px; justify-content: flex-start; gap: 12px; line-height: 1.15; }
 .group h2 svg { width: 46px; flex-shrink: 0; }
 .group h2 small { display: block; margin-top: 3px; font: 650 16px/1.2 var(--text), sans-serif; }
-.group [role=log] { height: 0; flex: 1; overflow: auto; padding: 18px 12px; overscroll-behavior: contain; }
+.group [role=log] { height: 0; flex: 1 1 0px; overflow: auto; padding: 18px 12px; overscroll-behavior: contain; }
 .empty { padding: 12px; margin: 0 auto; width: fit-content; color: var(--ink); background: var(--paper); border-radius: 20px; text-align: center; }
 .post { display: flex; align-items: flex-start; gap: 8px; line-height: 1.35; overflow-wrap: anywhere; animation: post-in 300ms ease-out; }
 .post .portrait, .preview .portrait { width: 40px; height: 40px; border-radius: 50%; background: #fff4c6; border: 1.5px solid #613036; }
