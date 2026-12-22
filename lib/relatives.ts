@@ -152,6 +152,7 @@ export const phone = {
 };
 export const friendly = "So good to see you, {name}. Go enjoy the food!";
 export const bua = {
+  early: "Food isn’t ready yet, {name}. Go meet everyone!",
   intro: "I’ve read the entire Family Group, {name}.",
   read: "You said, “{claim}” I checked.",
   retry: "Accha. Now try that again.",

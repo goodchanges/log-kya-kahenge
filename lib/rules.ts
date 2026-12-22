@@ -1,11 +1,12 @@
 import {
-  bua, friendly, order, phone, relatives, retell, scripts, topics,
+  bua, friendly, phone, relatives, retell, scripts, topics,
   type Gossip, type Regular, type Reply, type Speaker, type Subject,
 } from "./relatives";
 
 export const settings = {
   battery: 100,
-  startMinute: 20 * 60,
+  startMinute: 20 * 60 + 30,
+  openMinute: 21 * 60 + 15,
   closeMinute: 22 * 60,
   secondsPerMinute: 3,
   conversationMinutes: 10,
@@ -18,6 +19,10 @@ export const settings = {
   buaPenalty: 25,
   expandedSight: 1.25,
   graceSeconds: 3,
+  searchSeconds: 12,
+  searchSpeed: 86,
+  washroomSeconds: 15,
+  washroomCooldown: 10,
   greetingSeconds: 2.3,
   playerSpeed: 130,
   patrolSpeed: 37,
@@ -36,7 +41,7 @@ interface Exchange extends Reply {
 interface Rumour extends Gossip {
   who: Speaker;
   topic: Subject;
-  to: Speaker | null;
+  drawsCompany: boolean;
   said: string[];
 }
 interface Conversation {
@@ -91,13 +96,17 @@ export function sightMultiplier(game: Game) {
   return game.calls < settings.calls ? settings.expandedSight : 1;
 }
 
+function latestOpenRumour(game: Game) {
+  const post = game.rumours.at(-1);
+  return post && !game.closed.includes(post.topic) ? post : undefined;
+}
+
 function startRegular(game: Game, who: Regular): Game {
   if (game.met.includes(who) || game.grace > 0) return game;
   const met = [...game.met, who];
   const own = relatives[who].topic;
-  const incoming = game.rumours.findLast(r => r.to === who);
   const open = topics.filter(t => !game.closed.includes(t));
-  const heard = incoming && !game.closed.includes(incoming.topic) ? incoming : undefined;
+  const heard = latestOpenRumour(game);
   const topic = heard?.topic ?? (open.includes(own) ? own : open[0]);
   if (!topic) {
     return { ...game, met, grace: settings.graceSeconds, feedback: { who, text: friendly, effect: "No cost" } };
@@ -107,14 +116,16 @@ function startRegular(game: Game, who: Regular): Game {
 }
 
 function startBua(game: Game): Game {
+  if (game.minute < settings.openMinute) {
+    return { ...game, feedback: { who: "bua", effect: "Bua ji", text: bua.early } };
+  }
   const battery = Math.max(0, game.battery - game.lies.length * settings.buaPenalty);
-  const incoming = game.rumours.findLast(r => r.to === "bua");
-  const heard = incoming && !game.closed.includes(incoming.topic) ? incoming : undefined;
+  const heard = latestOpenRumour(game);
   const topic = heard?.topic ?? topics.find(t => !game.closed.includes(t)) ?? "family";
   return {
     ...game, battery, readOut: [...game.lies], feedback: null,
     ending: battery ? null : "battery",
-    active: battery ? { who: "bua", topic, turns: 0, question: heard?.nextOpening ?? scripts[topic].opening } : null,
+    active: battery ? { who: "bua", topic, turns: 0, question: heard?.nextOpening ?? scripts[topic].opening, heard: heard?.rumour } : null,
   };
 }
 
@@ -134,8 +145,8 @@ function finish(game: Game, convo: Conversation, gossip: Gossip, called = false)
   const isBua = who === "bua";
   const said = game.replies.filter(r => r.who === who).map(r => r.line);
   if (called) said.push(phone.line);
-  const to = isBua ? null : order.find(person => !game.met.includes(person)) ?? "bua";
-  const post: Rumour = { who, topic, said, to, rumour: gossip.rumour, nextOpening: gossip.nextOpening };
+  const drawsCompany = !isBua && (called || game.replies.at(-1)?.tactic !== "honest");
+  const post: Rumour = { who, topic, said, drawsCompany, rumour: gossip.rumour, nextOpening: gossip.nextOpening };
   const minute = Math.min(settings.closeMinute,
     game.minute + (isBua ? 0 : settings.conversationMinutes));
   return {
@@ -194,9 +205,12 @@ export function reduceGame(game: Game, event: GameEvent): Game {
   switch (event.type) {
     case "time": {
       if (!Number.isFinite(event.seconds) || event.seconds <= 0) return game;
-      const minute = Math.min(settings.closeMinute, game.minute + event.seconds / settings.secondsPerMinute);
+      const total = game.minute + event.seconds / settings.secondsPerMinute;
+      // Keep exact minute boundaries stable across fractional animation frames.
+      const minute = Math.min(settings.closeMinute,
+        Math.abs(total - Math.round(total)) < 1e-8 ? Math.round(total) : total);
       return {
-        ...game, minute, grace: Math.max(0, game.grace - event.seconds),
+        ...game, minute, grace: game.grace - event.seconds < 1e-8 ? 0 : game.grace - event.seconds,
         ending: minute >= settings.closeMinute ? "clock" : null,
       };
     }

@@ -4,6 +4,7 @@ import { order, phone, scripts, topics, type Regular, type Tactic } from "../lib
 
 const wait = (game: Game, seconds = 3) => step(game, { type: "time", seconds });
 const start = (game: Game, who: Regular) => step(game, { type: "start", who });
+const atOpening = (game: Game) => wait(game, (settings.openMinute - game.minute) * settings.secondsPerMinute);
 const bua = (game: Game) => step(game, { type: "bua" });
 const eat = (game: Game) => step(game, { type: "food" });
 const call = (game: Game) => step(game, { type: "phone" });
@@ -16,7 +17,7 @@ function say(game: Game, tactic: Tactic, contradiction = false): Game {
 }
 
 function four(tactic: Tactic) {
-  return order.reduce((game, who) => say(start(wait(game), who), tactic), newGame());
+  return atOpening(order.reduce((game, who) => say(start(wait(game), who), tactic), newGame()));
 }
 
 describe("wedding routes", () => {
@@ -26,7 +27,7 @@ describe("wedding routes", () => {
     expect(new Set(g.rumours.map(post => post.rumour)).size).toBe(4);
     expect(g.rumours[0].rumour).toContain("got the job");
     expect(g.rumours[1].rumour).toContain("buying a flat");
-    expect(g.rumours[3].to).toBe("bua");
+    expect(g.rumours[3]).not.toHaveProperty("to");
     expect(g.battery).toBe(100);
     expect(bua(g)).toMatchObject({ readOut: g.lies, battery: 0, active: null, ending: "battery" });
   });
@@ -47,7 +48,7 @@ describe("wedding routes", () => {
       const talk = start(wait(game), who);
       return i % 2 ? say(say(talk, "joke"), "deflect") : say(talk, "honest");
     }, newGame());
-    const result = eat(say(bua(g), "honest"));
+    const result = eat(say(bua(atOpening(g)), "honest"));
     expect(result).toMatchObject({ battery: 50, ending: "food" });
     expect(result.replies).toHaveLength(7);
     expect(result.rumours).toHaveLength(5);
@@ -56,25 +57,25 @@ describe("wedding routes", () => {
 
   it("resets the whole state including the name, phone, lies and rumours", () => {
     const g = say(start(wait(call(start(newGame("Sam"), "sharma"))), "verma"), "lie");
-    expect(step(eat(say(bua(g), "deflect")), { type: "reset" })).toEqual(newGame("Beta"));
+    expect(step(eat(say(bua(atOpening(g)), "deflect")), { type: "reset" })).toEqual(newGame("Beta"));
   });
 });
 
 describe("questions and costs", () => {
   it("freezes mid-conversation and loses on the 10 minute charge", () => {
-    const g = start(wait(newGame(), 330), "sharma");
+    const g = start(wait(newGame(), 240), "sharma");
     expect(clock(g.minute)).toBe("9:50 PM");
     const talking = say(wait(g, 500), "joke");
     expect(talking.ending).toBeNull();
     expect(talking.minute).toBe(g.minute);
     expect(talking.active?.question).toBe(scripts.job.followUp);
     expect(say(talking, "deflect")).toMatchObject({ minute: settings.closeMinute, ending: "clock" });
-    expect(wait(newGame(), 360).ending).toBe("clock");
+    expect(wait(newGame(), 270).ending).toBe("clock");
   });
 
   it("passes an open rumour to Bua ji after the fourth guest and reads out the claim first", () => {
     const g = order.reduce((state, who, i) => say(start(wait(state), who), i === 3 ? "lie" : "honest"), newGame());
-    const question = bua(g);
+    const question = bua(atOpening(g));
     expect(question.readOut).toEqual([{ topic: "masters", claim: g.replies[3].claim }]);
     expect(question.battery).toBe(35);
     expect(question.active?.question).toBe(g.rumours[3].nextOpening);
@@ -101,9 +102,35 @@ describe("questions and costs", () => {
     expect(g.lies).toHaveLength(1);
   });
 
-  it("uses the next unmet recipient, then falls back from closed gossip and a closed own topic", () => {
+  it.each(["pinky", "verma", "chacha"] as const)("passes Sharma Aunty’s story directly to %s", who => {
+    const g = wait(say(start(newGame(), "sharma"), "lie"));
+    const talk = start(g, who);
+    expect(talk.active?.heard).toBe(g.rumours[0].rumour);
+    expect(talk.active?.question).toContain(g.rumours[0].nextOpening);
+    expect(talk.active?.topic).toBe("job");
+    const next = wait(say(talk, "lie"));
+    const third = start(next, who === "verma" ? "pinky" : "verma");
+    expect(third.active?.heard).toBe(next.rumours[1].rumour);
+    expect(third.active?.question).toContain(next.rumours[1].nextOpening);
+  });
+
+  it("sends the player back for free until 9:15, preserving the latest rumour for Bua ji", () => {
+    expect(clock(newGame().minute)).toBe("8:30 PM");
+    const g = wait(say(start(newGame(), "sharma"), "lie"), 104);
+    expect(clock(g.minute)).toBe("9:14 PM");
+    const early = bua(g);
+    expect(early).toEqual({ ...g, feedback: { who: "bua", effect: "Bua ji", text: expect.stringContaining("ready") } });
+    expect(eat(early)).toBe(early);
+    const ready = bua(wait(early, 1));
+    expect(clock(ready.minute)).toBe("9:15 PM");
+    expect(ready.active?.question).toBe(g.rumours[0].nextOpening);
+    expect(ready.readOut).toEqual(g.lies);
+    expect(ready.battery).toBe(75);
+  });
+
+  it("falls back from closed gossip and a closed own topic", () => {
     const g = say(start(newGame(), "pinky"), "lie");
-    expect(g.rumours[0].to).toBe("sharma");
+    expect(g.rumours[0]).not.toHaveProperty("to");
     const received = start(wait(g), "sharma");
     expect(received.active?.topic).toBe("marriage");
     expect(received.active?.question).toContain(g.rumours[0].nextOpening);
@@ -118,12 +145,12 @@ describe("questions and costs", () => {
       expect(start(g, who)).toMatchObject({ minute: g.minute, battery: 100, active: null, met: [who], rumours: [] });
     }
     const lies = [{ topic: "marks" as const, claim: "9.8" }];
-    expect(bua({ ...g, lies })).toMatchObject({ battery: 75, readOut: lies, active: { topic: "family" } });
+    expect(bua(atOpening({ ...g, lies }))).toMatchObject({ battery: 75, readOut: lies, active: { topic: "family" } });
   });
 
   it("keeps a previous tactic after the one phone call, posts only the call, and expands sight", () => {
     const g = call(say(start(newGame(), "sharma"), "deflect"));
-    expect(g).toMatchObject({ battery: 95, calls: 0, closed: [], minute: 1210, active: null });
+    expect(g).toMatchObject({ battery: 95, calls: 0, closed: [], minute: 1240, active: null });
     expect(g.rumours).toHaveLength(1);
     expect(g.rumours[0].said).toHaveLength(2);
     expect(g.rumours[0].rumour).toBe(phone.rumour);
@@ -140,7 +167,7 @@ describe("questions and costs", () => {
   });
 
   it("Bua ji ignores phone calls and retries past two turns, with one cost per reply", () => {
-    const talk = bua(newGame());
+    const talk = bua(atOpening(newGame()));
     expect(call(talk)).toBe(talk);
     const again = say(say(say(talk, "lie", true), "nonsense"), "rude");
     expect(again.active?.turns).toBe(3);
@@ -149,7 +176,7 @@ describe("questions and costs", () => {
   });
 
   it("keeps lethal costs final, even when Bua would otherwise accept a reply", () => {
-    const g = say(bua({ ...newGame(), battery: 5 }), "deflect");
+    const g = say(bua({ ...atOpening(newGame()), battery: 5 }), "deflect");
     expect(g).toMatchObject({ ending: "battery", passedBua: false });
     expect(eat(g)).toBe(g);
   });
