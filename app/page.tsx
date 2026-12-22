@@ -72,11 +72,17 @@ function shuffled(choices: Reply[]) {
   return copy;
 }
 
+function LieGuidance({ fact }: { fact?: string }) {
+  if (!fact) return null;
+  return <p className="lie-guidance">Your truth card says: {fact}<br/>Tell the truth later to clear it.</p>;
+}
+
 function Feedback({ game }: { game: Game }) {
   const fb = game.feedback;
   if (!fb) return null;
   return <div className="feedback" role="status">
     <strong>{fb.effect}</strong> {game.active ? fb.text : personalize(fb.text, game.name)}
+    <LieGuidance fact={fb.firstLieFact}/>
   </div>;
 }
 
@@ -213,6 +219,7 @@ function LastWord({ game, dismiss }: { game: Game; dismiss: () => void }) {
     </div>
     <h2>{feedback.text}</h2>
     <strong className="closing-cost" role="status">{feedback.effect}</strong>
+    <LieGuidance fact={feedback.firstLieFact}/>
     <div className="last-post">
       <div><Icon name="chat"/>{person.name} in the Family Group</div>
       <p>{post.rumour}</p>

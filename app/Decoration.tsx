@@ -123,6 +123,7 @@ export function Truth() {
   return <section className="truth" aria-label="Truth card">
     <div className="crest" aria-hidden="true"><svg viewBox="-21 -21 42 42"><Flower red/></svg></div>
     <h2>Your truth card</h2>
+    <p>For tonight, this is your life. Say anything else and it's a lie.</p>
     <dl>{topics.map(t => <div key={t}>
       <svg aria-hidden="true" viewBox="0 0 44 44" fill="none" stroke="#522835" strokeWidth="2"
         strokeLinejoin="round" strokeLinecap="round">{art[t]}</svg>

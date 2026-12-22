@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { clock, newGame, reduceGame as step, settings, sightMultiplier, type Game } from "../lib/rules";
 import { order, personalize, phone, scripts, topics, type Regular, type Tactic } from "../lib/relatives";
+import { asReply, requestFor, validateAnswer } from "../lib/reply";
 
 const wait = (game: Game, seconds = 3) => step(game, { type: "time", seconds });
 const start = (game: Game, who: Regular) => step(game, { type: "start", who });
@@ -21,6 +22,60 @@ function four(tactic: Tactic) {
 }
 
 describe("wedding routes", () => {
+  function fixed(game: Game, text: string, claim: string | null, nextOpener: string, contradicts: string | null = null) {
+    const input = requestFor(game, text);
+    const answer = validateAnswer({
+      tactic: claim ? "lie" : "nonsense", claim, contradicts, mood: "suspicious",
+      reply: claim ? "Quite the promotion!" : "Where do you work?",
+      rumour: "Sam is making news at Deloitte!", nextOpener,
+    }, input)!;
+    return step(game, { type: "reply", reply: asReply(input, answer) });
+  }
+
+  it("replays the three Deloitte lies without a contradiction and reaches Bua ji on 20", () => {
+    const typo = fixed(start(newGame("Sam"), "sharma"), "delotie", null, "Where do you work?");
+    expect(typo.battery).toBe(95);
+    const first = fixed(typo, "deloitte company", "Works at Deloitte", "Senior manager at Deloitte?");
+    expect(first.feedback).toMatchObject({
+      effect: "Lie. 1 open lie: −25 at Bua ji.", firstLieFact: "Still job hunting after 3 rejections",
+    });
+    const secondTalk = start(wait(first), "pinky");
+    expect(secondTalk.active?.question).toContain("Senior manager at Deloitte?");
+    const second = fixed(secondTalk, "yes", "Senior manager at Deloitte", "Director at Deloitte?");
+    expect(second.feedback?.effect).toBe("Lie. 2 open lies: −50 at Bua ji.");
+    expect(second.feedback?.firstLieFact).toBeUndefined();
+    const thirdTalk = start(wait(second), "verma");
+    expect(thirdTalk.active?.question).toContain("Director at Deloitte?");
+    const third = fixed(thirdTalk, "yes", "Director at Deloitte", "When did you get promoted?");
+    expect(third.replies.map(r => r.cost)).toEqual([5, 0, 0, 0]);
+    expect(third.feedback?.effect).toBe("Lie. 3 open lies: −75 at Bua ji.");
+    const final = bua(wait(atOpening(third), 4 * settings.secondsPerMinute));
+    expect(clock(final.minute)).toBe("9:19 PM");
+    expect(final).toMatchObject({ battery: 20, ending: null, active: { who: "bua", question: "When did you get promoted?" } });
+  });
+
+  it("charges a conflicting employer immediately and still shows both open lies", () => {
+    const first = fixed(start(newGame(), "sharma"), "Deloitte", "Only works at Deloitte", "What role?");
+    const next = fixed(start(wait(first), "pinky"), "I work only at TCS", "Only works at TCS", "Which team?", "c1");
+    expect(next.battery).toBe(85);
+    expect(next.feedback?.effect).toBe("Lie. 2 open lies: −50 at Bua ji. Contradiction: −15 now.");
+  });
+
+  it("shows the truth reminder only once even after clearing a lie", () => {
+    const first = say(start(newGame(), "verma"), "lie");
+    expect(first.feedback?.firstLieFact).toBe("7.1 CGPA");
+    const clear = say(start(wait(first), "sharma"), "honest");
+    expect(clear.lies).toHaveLength(0);
+    const again = say(start(wait(clear), "pinky"), "lie");
+    expect(again.feedback?.effect).toBe("Lie. 1 open lie: −25 at Bua ji.");
+    expect(again.feedback?.firstLieFact).toBeUndefined();
+  });
+
+  it("wins by mixing jokes with honest replies", () => {
+    const g = order.reduce((game, who) => say(say(start(wait(game), who), "joke"), "honest"), newGame());
+    expect(eat(say(bua(atOpening(g)), "joke"))).toMatchObject({ battery: 35, ending: "food" });
+  });
+
   it("charges for every open lie even when the claim travels unchanged", () => {
     const g = four("lie");
     expect(g.lies).toHaveLength(4);
@@ -169,7 +224,9 @@ describe("questions and costs", () => {
   it("Bua ji ignores phone calls and retries past two turns, with one cost per reply", () => {
     const talk = bua(atOpening(newGame()));
     expect(call(talk)).toBe(talk);
-    const again = say(say(say(talk, "lie", true), "nonsense"), "rude");
+    const lie = say(talk, "lie", true);
+    expect(lie.feedback?.effect).toBe("Lie: battery −25 · Bua ji");
+    const again = say(say(lie, "nonsense"), "rude");
     expect(again.active?.turns).toBe(3);
     expect(again.battery).toBe(50);
     expect(say(again, "honest")).toMatchObject({ battery: 35, lies: [], passedBua: true });

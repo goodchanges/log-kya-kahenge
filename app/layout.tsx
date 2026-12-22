@@ -6,6 +6,7 @@ const text = localFont({ src: "./fonts/nunito/latin.woff2", variable: "--text", 
 const display = localFont({ src: "./fonts/fraunces/latin.woff2", variable: "--display", weight: "100 900", display: "swap" });
 
 export const metadata: Metadata = {
+  metadataBase: new URL("https://log-kya-kahenge-kappa.vercel.app"),
   title: "Log Kya Kahenge? | The wedding game",
   description: "Survive the relatives, outrun the gossip and reach the paneer before 10 PM.",
 };

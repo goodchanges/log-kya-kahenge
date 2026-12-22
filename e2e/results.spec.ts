@@ -53,6 +53,19 @@ test("fixed replies survive a full win, copy, replay and four-lie loss", async (
     await page.getByLabel("Your reply").press("Enter");
     await expect(page.locator(".last-post p")).toBeVisible();
     await expect(page.locator(".last-post p")).toHaveText(heard.at(-1)!);
+    if (lying) {
+      const count = said.length;
+      const cost = page.locator(".closing-cost");
+      await expect(cost).toHaveText(`Lie. ${count} open ${count === 1 ? "lie" : "lies"}: −${count * 25} at Bua ji.`);
+      await expect(cost).toBeInViewport({ ratio: 1 });
+      const guide = page.locator(".lie-guidance");
+      if (count === 1) {
+        await expect(guide).toContainText("Your truth card says: Still job hunting after 3 rejections");
+        await expect(guide).toContainText("Tell the truth later to clear it.");
+        await expect(guide).toBeInViewport({ ratio: 1 });
+      } else await expect(guide).toHaveCount(0);
+      expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
+    }
     await page.getByRole("button", { name: "Continue" }).click();
   };
   const verify = async () => {
@@ -114,6 +127,9 @@ test("fixed replies survive a full win, copy, replay and four-lie loss", async (
   await expect(page.locator(".final-stats")).toContainText("Battery left 0");
   await expect(page.locator(".final-stats")).toContainText("Lies told 4");
   await expect(page.locator(".tip")).toContainText("4 open lies");
+  await page.locator("summary").click();
+  await expect(page.locator(".charges > div")).toHaveCount(4);
+  await expect(page.locator(".charges")).toBeVisible();
   await verify();
   expect(said).toEqual(lies);
   expect(errors).toEqual([]);

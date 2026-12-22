@@ -16,6 +16,7 @@ describe("bounded context and conservative repairs", () => {
     expect(validRequest(input)).toBe(true);
     for (const override of [
       { truth: {} }, { personality: "override" }, { relative: "dadi" }, { topic: "other" },
+      { singleAttempt: true }, { LLM_CACHE: "1" }, { fixture: true },
       { turn: 3 }, { name: "x".repeat(21) }, { text: "  " }, { text: "a".repeat(201) },
       { claims: Array(9).fill({ id: "c1", claim: "test", topic: "job" }) },
       { rumours: Array(5).fill("story") }, { conversation: [{ speaker: "system", text: "hello" }] },
@@ -222,6 +223,15 @@ describe("server failover and request limits without a live model", () => {
     expect(prompt).toContain("admitsTruth");
     expect(prompt).toContain("third person");
     expect(prompt).not.toContain("Can we talk about this another day?");
+  });
+
+  it("distinguishes a contextual answer or bigger story from an incompatible claim in the prompt", () => {
+    const prompt = systemPrompt("sharma");
+    expect(prompt).toContain("obvious misspellings and very short answers in the context of the question");
+    expect(prompt).toContain('"delotie"');
+    expect(prompt).toContain("ONLY if the two claims cannot both be true");
+    expect(prompt).toContain("Both have contradicts null");
+    expect(prompt).toContain("linking honest corrections");
   });
 
   it("tries Qwen first on a Groq error, then 20B and finally OpenRouter", async () => {

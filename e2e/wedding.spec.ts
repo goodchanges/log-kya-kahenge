@@ -193,10 +193,15 @@ test("joke, fake call, visibility pause, and closing time", async ({ page }) => 
 test.describe("375px touch screen", () => {
   test.use({ viewport: { width: 375, height: 812 }, hasTouch: true, isMobile: true });
   test("taps through a full game without a keyboard", async ({ page }) => {
+    const explanation = "For tonight, this is your life. Say anything else and it's a lie.";
+    await expect(page.locator(".truth h2 + p")).toHaveText(explanation);
     await greet(page, true);
     await expect(choices(page).last()).toBeInViewport();
     await page.getByRole("button", { name: /Truth card/ }).tap();
     await expect(page.getByRole("dialog")).toBeVisible();
+    const card = page.getByRole("dialog").getByText(explanation);
+    await expect(card).toBeInViewport({ ratio: 1 });
+    expect(await card.evaluate(el => el.scrollWidth <= el.clientWidth)).toBe(true);
     await page.getByRole("button", { name: "Close truth card" }).tap();
     await win(page, true);
     await page.getByRole("button", { name: "Play again" }).tap();
@@ -351,7 +356,7 @@ test("real text field, double Enter, plain text and the exact highlighted rumour
   await expect(page.getByText("Sharma Aunty adjusts her glasses...")).toBeVisible();
   await expect(page.getByRole("button", { name: /Fake call/ })).toBeDisabled();
   release();
-  await expect(page.getByRole("status")).toContainText("Lie: free for now. 1 open lie.");
+  await expect(page.getByRole("status")).toContainText("Lie. 1 open lie: −25 at Bua ji.");
   await expect(lastWord(page).locator("h2")).toHaveText(live.answer.reply);
   await expect(lastWord(page).locator(".last-post p")).toHaveText(live.answer.rumour);
   await lastWord(page).getByRole("button", { name: "Continue" }).click();

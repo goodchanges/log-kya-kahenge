@@ -1,5 +1,5 @@
 import {
-  bua, friendly, personalize, phone, relatives, retell, scripts, topics,
+  bua, friendly, personalize, phone, relatives, retell, scripts, topics, truth,
   type Gossip, type Regular, type Reply, type Speaker, type Subject,
 } from "./relatives";
 
@@ -72,7 +72,7 @@ export interface Game {
   active: Conversation | null;
   passedBua: boolean;
   ending: "clock" | "battery" | "food" | null;
-  feedback: { who: Speaker; effect: string; text: string } | null;
+  feedback: { who: Speaker; effect: string; text: string; firstLieFact?: string } | null;
 }
 
 export type GameEvent =
@@ -184,10 +184,16 @@ function answer(game: Game, convo: Conversation, reply: Reply): Game {
   const lies = tactic === "lie" ? [...game.lies, { id, topic, claim: claim ?? reply.line }] :
     game.lies.filter(lie => !cleared.includes(lie));
   const note = reason || (tactic === "honest" && topic !== "family" ? "Topic closed" : "");
-  const effect = printed + (cost ? ": battery −" + cost : ": free for now") +
-    (note ? " · " + note : "") +
-    (tactic === "lie" ? ". " + lies.length + " open " + (lies.length === 1 ? "lie." : "lies.") : "");
   const isBua = who === "bua";
+  const effect = tactic === "lie" && !isBua
+    ? `Lie. ${lies.length} open ${lies.length === 1 ? "lie" : "lies"}: −${lies.length * settings.buaPenalty} at Bua ji.` +
+      (cost ? ` ${reason}: −${cost} now.` : "")
+    : printed + ": battery −" + cost + (note ? " · " + note : "");
+  let firstLieFact: string | undefined;
+  if (tactic === "lie" && !game.replies.some(r => r.tactic === "lie")) {
+    // Bua's general family question has no single associated fact.
+    firstLieFact = topic === "family" ? topics.map(t => truth[t][1]).join(" · ") : truth[topic][1];
+  }
   const accepted = ["honest", "joke", "deflect"].includes(tactic);
   const done = !battery || (isBua ? accepted :
     turns + 1 >= settings.replyLimit || ["lie", "honest", "rude"].includes(tactic));
@@ -202,7 +208,7 @@ function answer(game: Game, convo: Conversation, reply: Reply): Game {
     }],
     closed: tactic === "honest" && topic !== "family" ? [...game.closed, topic] : game.closed,
     lies,
-    feedback: { who, effect, text },
+    feedback: { who, effect, text, firstLieFact },
   };
   if (done) {
     const count = game.replies.filter(r => r.topic === topic && r.claim === claim && r.tactic === "lie").length;

@@ -16,7 +16,8 @@ export default defineConfig({
     screenshot: "only-on-failure",
   },
   webServer: {
-    env: { GROQ_API_KEY: "", OPENROUTER_API_KEY: "", OPENROUTER_MODEL: "", LLM_CACHE: "0" },
+    // Override .env.local even on shells that drop empty variables. providers() trims these.
+    env: { GROQ_API_KEY: " ", OPENROUTER_API_KEY: " ", OPENROUTER_MODEL: " ", LLM_CACHE: "0" },
     command: "npm run start -- --hostname 127.0.0.1 --port 3117",
     url,
     reuseExistingServer: false,
