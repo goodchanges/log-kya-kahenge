@@ -2,7 +2,7 @@
 
 Every wedding comes with questions about jobs, marks, marriage and what comes next. Can you get through the family and reach Dadi’s paneer before 10 PM?
 
-Type a reply in English or Hinglish. The relative reacts to your words and remembers earlier claims. The browser applies all game rules. When AI is unavailable, the game switches to four written replies for that conversation.
+Type a reply in English or Hinglish. The relative answers in English and remembers earlier claims. The browser applies all game rules. When AI is unavailable, the game switches to four written replies for that conversation.
 
 ## Play
 
@@ -11,6 +11,8 @@ Enter a name or leave it blank for Beta. Sharma Aunty meets you at the entrance 
 - Use WASD, arrow keys, or tap or click a spot to walk. The player follows a path around the tables and stage.
 - Avoid the sight cones. The washroom hides you while the clock keeps ticking. After 15 seconds someone knocks and you step outside. The washroom then needs 10 seconds before you can go back in.
 - Press Enter or select Send. In backup mode, pick a reply with a click, a tap or keys 1–4. The tactic and battery change appear after your choice. Repeating some tactics costs extra.
+- At the end of the conversation you have 3 seconds to read the last line, the battery change and the new rumour together. The hall and clock pause. Press **Enter** or choose **Continue** to resume early.
+- A playful dodge is a joke even when it is literally true. A polite refusal closes the topic at the normal honest cost. An earlier lie stays open until an honest reply states the relevant truth or contradicts that specific lie. Coming clean costs 15 battery once.
 - Use **T** for your truth card and **Esc** to close it. Opening a dialog pauses the whole hall. **F** fakes a call once during an ordinary conversation. After that, relatives can see 25% farther.
 - The next relative you meet, including Bua ji, picks up the most recent Family Group story if its topic is still open. Every open lie costs 25 battery when you meet Bua ji.
 - After 3 safe seconds, the nearest relative you haven’t met comes looking unless you finished with an honest answer. Watch for **!** and keep moving. The search ends after 12 seconds or when you hide in the washroom.
@@ -39,13 +41,13 @@ Requests are limited to 8 KB and 15 per IP per rolling minute per running server
 
 ## Check classification with live providers
 
-Use Node 24 LTS. Each selected case uses a real request and may try backup providers. The runner waits 15 seconds between cases, bypasses the development cache and prints correct, misclassified and unavailable counts. Use a subset to conserve quota.
+Use Node 24 LTS. Each selected case makes at most one provider request, with no retries. The runner waits 15 seconds between cases, bypasses the development cache and prints the response, rumour, next question and totals for correct, misclassified and unavailable cases. Use a subset to conserve quota.
 
 ```powershell
 npm run eval -- 3 4 18
 ```
 
-Run `npm run eval` for all 20 cases. The full target is 17 correct with no misclassified lies. An unavailable answer never counts as a misclassification.
+Run `npm run eval` for all 25 cases. Cases 21–25 cover playful answers, a privacy request and a correction. The runner requires 85% correct with no missed lies, so a ten-case check needs at least nine correct. An unavailable answer never counts as a misclassification.
 
 ## Test a production build
 
@@ -64,7 +66,7 @@ Playwright starts its own production server on port 3117 and closes it after the
 npx playwright install chromium
 ```
 
-The browser suite disables provider keys and uses mocked responses for AI success. It checks both losses, keyboard and 375 px touch wins, the truth card, replay, fake calls, the early gate, cross-relative gossip, pauses, double sends, fallback and keyboard focus in text fields. Playwright controls the clock to test the deadline. The application has no shortcuts for tests.
+The browser suite disables provider keys and uses mocked responses for AI success. It checks both losses, keyboard and 375 px touch wins, the truth card, replay, fake calls, the early gate, cross-relative gossip, the timed closing panel, pauses, double sends, fallback and keyboard focus in text fields. Playwright controls the clock to test the deadline. The application has no shortcuts for tests.
 
 ## Deploy to Vercel
 
@@ -83,6 +85,7 @@ See [Vercel’s GitHub deployment guide](https://vercel.com/docs/git/vercel-for-
 | `lib/relatives.ts` | Truth card, characters, dialogue, exaggerated retellings and ending lines |
 | `lib/llm.ts`, `app/api/reply/route.ts` | Server prompt, providers, timeouts, cache and request limits |
 | `lib/reply.ts` | Bounded context, answer validation and field repairs |
+| `lib/statement.ts`, `lib/dialogue.ts` | Topic and privacy checks, English fallbacks and rumour continuity |
 | `scripts/eval.mts` | Numbered classification checks against live providers |
 | `lib/hall.ts` | Coordinates, navigation, patrols, visibility and encounters |
 | `lib/draw.ts` | Canvas 2D floor, guests, cones and player |

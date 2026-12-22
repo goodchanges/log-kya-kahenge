@@ -397,3 +397,44 @@ test("a model follow-up appears once, then a failed second reply leaves the draf
   await expect(replyBox(page)).toHaveValue("");
   expect(calls).toBe(2);
 });
+
+test("a dessert joke preserves the TCS claim and the next turn posts a bigger rumour", async ({ page }) => {
+  const turns: Record<string, unknown>[] = [];
+  await page.route("**/api/reply", async route => {
+    turns.push(route.request().postDataJSON());
+    const answers = [
+      { tactic: "lie", claim: "Starting at TCS on Monday.", reply: "Wait until Rohan hears!",
+        rumour: "Sam has an offer from TCS!", nextOpener: "What is your first project at TCS?" },
+      { tactic: "joke", claim: null, reply: "Sweet! Does your manager know?",
+        rumour: "Sam has started a bakery.", nextOpener: "Do you sell cakes?" },
+      { tactic: "deflect", claim: null, reply: "I'll send you my entire reading list.",
+        rumour: "Sam started working at TCS.", nextOpener: "Do you like TCS?" },
+    ];
+    await route.fulfill({ json: { ...live, answer: { ...live.answer, ...answers[turns.length - 1] } } });
+  });
+  await page.getByLabel("Your name").fill("Sam");
+  await greet(page, false, false);
+  const type = async (line: string) => {
+    await replyBox(page).fill(line);
+    await replyBox(page).press("Enter");
+  };
+  await type("Aunty actually TCS se call aaya tha, Monday se joining hai");
+  await proceed(page);
+  await page.keyboard.down("ArrowRight");
+  await page.clock.runFor(6600);
+  await page.keyboard.up("ArrowRight");
+  await expect(conversation(page)).toContainText("first project at TCS");
+  await type("Uncle my biggest project right now is finishing this plate of gulab jamun");
+  await expect(conversation(page)).toContainText("Sweet! Does your manager know?");
+  await expect(page.getByRole("status")).toContainText("Joke: battery −5");
+  await expect(lastWord(page)).toHaveCount(0);
+  await type("Which book would you recommend?");
+  await expect(lastWord(page).locator(".last-post p")).toContainText("running TCS");
+  await expect(lastWord(page)).not.toContainText("Coming clean");
+  await expect(page.locator("meter")).toHaveAttribute("value", "90");
+  expect(turns).toHaveLength(3);
+  expect(turns[2]).toMatchObject({
+    turn: 2, heard: true, claims: [{ id: "c1", topic: "job", claim: "Starting at TCS on Monday." }],
+    rumours: ["Sam has an offer from TCS!"],
+  });
+});
