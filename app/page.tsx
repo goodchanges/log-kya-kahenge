@@ -1,0 +1,286 @@
+"use client";
+
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { Decor, Title, Truth } from "./Decoration";
+import { advance, height, inside, newHall, route, washroom, width } from "../lib/hall";
+import { draw, paintFloor } from "../lib/draw";
+import { bua, dadi, endings, personalize, relatives, scripts, type Reply } from "../lib/relatives";
+import { clock, newGame, reduceGame, settings, type Game, type GameEvent } from "../lib/rules";
+import "./style.css";
+
+const icons = {
+  user: <><circle cx="12" cy="8" r="4"/><path d="M4 21a8 8 0 0 1 16 0"/></>,
+  arrow: <path d="M3 12h18m-7-7 7 7-7 7"/>,
+  pointer: <path d="M4 3l16 10-7 1-3 7zM14 15l5 6"/>,
+  phone: <path d="M5 3h4l1 5-2 2q2 5 6 6l2-2 5 1v4q0 2-2 2A17 17 0 0 1 3 5q0-2 2-2Z"/>,
+  card: <><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M8 9h8m-8 5h5"/></>,
+  clock: <><circle cx="12" cy="12" r="9"/><path d="M12 7v6l4 2"/></>,
+  chat: <><path d="M4 17a9 9 0 1 1 4 3L3 21Z"/><path d="M8 12h.3m3.5 0h.3m3.5 0h.3"/></>,
+  close: <path d="m6 6 12 12M6 18 18 6"/>,
+};
+
+function Icon({ name }: { name: keyof typeof icons }) {
+  return <svg aria-hidden="true" className="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+    strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">{icons[name]}</svg>;
+}
+
+function Controls() {
+  return <div className="controls">
+    <span><kbd>↑</kbd><kbd>←</kbd><kbd>↓</kbd><kbd>→</kbd> or <kbd>WASD</kbd></span>
+    <b>◆</b><span><Icon name="pointer"/>Tap or click to move</span>
+  </div>;
+}
+
+function Welcome({ enter }: { enter: (name: string) => void }) {
+  return <main className="welcome">
+    <Decor/>
+    <div className="invitation">
+      <div className="intro">
+        <p className="eyebrow">A wedding survival game</p>
+        <Title/>
+        <p className="tagline">Dodge nosy relatives and runaway gossip to reach the paneer before <strong>10 PM.</strong></p>
+        <form onSubmit={e => {
+          e.preventDefault();
+          enter(String(new FormData(e.currentTarget).get("name") ?? ""));
+        }}>
+          <label htmlFor="name">Your name</label>
+          <div className="field"><Icon name="user"/>
+            <input id="name" name="name" maxLength={24} placeholder="Beta" autoComplete="off"/>
+          </div>
+          <button className="primary">Enter the wedding <Icon name="arrow"/></button>
+        </form>
+      </div>
+      <Truth/>
+      <Controls/>
+    </div>
+  </main>;
+}
+
+function Lies({ game }: { game: Game }) {
+  if (!game.readOut.length) return null;
+  return <div className="charges">{game.readOut.map((lie, i) =>
+    <div key={i}><span>{bua.read.replace("{claim}", () => lie.claim)}</span>
+      <b>−{settings.buaPenalty}</b></div>)}</div>;
+}
+
+function Ending({ game, replay }: { game: Game; replay: () => void }) {
+  const win = game.ending === "food";
+  return <main className="ending">
+    <Decor/>
+    <section className="result paper">
+      <p className="eyebrow">{win ? "Wedding survived" : game.ending === "clock" ? "Time’s up" : "Social battery empty"}</p>
+      <h1>{endings[game.ending!]}</h1>
+      {win && <p className="dadi"><strong>Dadi</strong> “{dadi.map(s => personalize(s, game.name)).join(" ")}”</p>}
+      {!!game.readOut.length && <details open={!win}>
+        <summary>Bua ji read out {game.readOut.length} {game.readOut.length === 1 ? "lie" : "lies"}</summary>
+        <Lies game={game}/>
+      </details>}
+      {game.feedback && <p className="last">{game.feedback.effect}</p>}
+      <div className="final-stats"><span>Battery left <b>{game.battery}</b></span><span>{clock(game.minute)}</span></div>
+      <table>
+        <thead><tr><th>What you said</th><th>What the family heard</th></tr></thead>
+        <tbody>{game.rumours.map(post => <tr key={post.who}>
+          <td><strong>To {relatives[post.who].name}</strong>
+            {post.said.map((line, i) => <div key={i}>“{line}”</div>)}</td>
+          <td>{personalize(post.rumour, game.name)}</td>
+        </tr>)}</tbody>
+      </table>
+      <button className="primary" onClick={replay}>Play again <Icon name="arrow"/></button>
+    </section>
+  </main>;
+}
+
+function shuffled(choices: Reply[]) {
+  const copy = [...choices];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
+  }
+  return copy;
+}
+
+function Feedback({ game }: { game: Game }) {
+  const fb = game.feedback;
+  if (!fb) return null;
+  return <div className="feedback" role="status">
+    <strong>{fb.effect}</strong> {personalize(fb.text, game.name)}
+  </div>;
+}
+
+function Conversation({ game, choose }: { game: Game; choose: (r: Reply) => void }) {
+  const talk = game.active!;
+  const [options] = useState(() => shuffled(scripts[talk.topic].options));
+  const person = relatives[talk.who];
+  const isBua = talk.who === "bua";
+  const panel = useRef<HTMLElement>(null);
+  useEffect(() => {
+    panel.current?.focus({ preventScroll: true });
+    const key = (e: KeyboardEvent) => {
+      if (e.repeat || document.querySelector("dialog[open]")) return;
+      if (/^[1-4]$/.test(e.key)) choose(options[Number(e.key) - 1]);
+    };
+    window.addEventListener("keydown", key);
+    return () => window.removeEventListener("keydown", key);
+  }, [options, choose]);
+
+  return <section className="conversation paper" aria-label="Conversation" ref={panel} tabIndex={-1}>
+    <div className="speaker"><span style={{ color: person.color }}>{person.name}</span>
+      <small>{isBua ? "Final question" : `Reply ${talk.turns + 1} / ${settings.replyLimit}`}</small></div>
+    {isBua && !talk.turns && <><p>{personalize(bua.intro, game.name)}</p><Lies game={game}/></>}
+    <Feedback game={game}/>
+    <h2>{personalize(talk.question, game.name)}</h2>
+    <div className="choices">{options.map((o, i) =>
+      <button key={o.tactic} onClick={() => choose(o)}><kbd>{i + 1}</kbd>{o.line}</button>)}</div>
+  </section>;
+}
+
+function Group({ game }: { game: Game }) {
+  const list = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (list.current) list.current.scrollTop = list.current.scrollHeight;
+  }, [game.rumours.length]);
+  return <aside className="group">
+    <h2><Icon name="chat"/>Family Group <span>{game.rumours.length}</span></h2>
+    <div ref={list} role="log">
+      {!game.rumours.length && <p className="empty">All quiet… for now.</p>}
+      {game.rumours.map(p => <div className="post" key={p.who}>
+        <strong style={{ color: relatives[p.who].color }}>{relatives[p.who].name}</strong>
+        {personalize(p.rumour, game.name)}
+      </div>)}
+    </div>
+  </aside>;
+}
+
+type Session = {
+  game: Game;
+  hall: ReturnType<typeof newHall>;
+  keys: Set<string>;
+};
+
+function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
+  const [session] = useState<Session>(() => ({ game: initial, hall: newHall(), keys: new Set() }));
+  const [game, setGame] = useState(initial);
+  const canvas = useRef<HTMLCanvasElement>(null);
+  const truth = useRef<HTMLDialogElement>(null);
+  const [status, setStatus] = useState("");
+  const running = !game.ending;
+
+  function send(event: GameEvent) {
+    session.keys.clear();
+    session.game = reduceGame(session.game, event);
+    setGame(session.game);
+  }
+
+  useEffect(() => {
+    if (!running) return;
+    const el = canvas.current!;
+    const c = el.getContext("2d")!;
+    const floor = document.createElement("canvas");
+    floor.width = width;
+    floor.height = height;
+    paintFloor(floor.getContext("2d")!);
+    const { keys, hall } = session;
+    let last = performance.now(), id = 0, message = "";
+    const dialog = truth.current!;
+    const clear = () => { keys.clear(); last = performance.now(); };
+    const onKey = (e: KeyboardEvent) => {
+      if (dialog.open || e.ctrlKey || e.metaKey || e.altKey) return;
+      const key = e.key.toLowerCase();
+      if (key === "t" && !e.repeat) { clear(); dialog.showModal(); return; }
+      if (key === "f" && !e.repeat) { send({ type: "phone" }); return; }
+      if (key.startsWith("arrow") || ["a", "d", "s", "w"].includes(key)) {
+        e.preventDefault();
+        if (!session.game.active && !hall.pursuing) keys.add(key);
+      }
+    };
+    const release = (e: KeyboardEvent) => keys.delete(e.key.toLowerCase());
+    const down = (dir: string, key: string) => Number(keys.has("arrow" + dir) || keys.has(key));
+    const tap = (e: PointerEvent) => {
+      if (session.game.active || hall.pursuing || !session.game.met.length || !e.isPrimary) return;
+      const rect = el.getBoundingClientRect();
+      hall.path = route(hall.player, {
+        x: (e.clientX - rect.left) * width / rect.width,
+        y: (e.clientY - rect.top) * height / rect.height,
+      });
+    };
+    const frame = (now: number) => {
+      const dt = Math.max(0, now - last) / 1000;
+      last = now;
+      if (!document.hidden) {
+        const prev = session.game;
+        const dir = { x: down("right", "d") - down("left", "a"), y: down("down", "s") - down("up", "w") };
+        const next = advance(hall, prev, dir, dt);
+        session.game = next;
+        if (next.active !== prev.active || next.ending || next.feedback !== prev.feedback ||
+            Math.floor(prev.minute) !== Math.floor(next.minute)) {
+          if (next.active) keys.clear();
+          setGame(next);
+        }
+        const hint = next.passedBua ? "Clock stopped! Walk to Dadi at the paneer counter." :
+          hall.pursuing ? relatives[hall.pursuing.who].name + " spotted you!" :
+          inside(hall.player, washroom) ? "Hidden in the washroom. The clock is ticking." :
+          next.grace > 0 ? "Safe for " + Math.ceil(next.grace) + "s · Make your move!" :
+          "Avoid the cones and reach the paneer on the right →";
+        if (hint !== message) { message = hint; setStatus(hint); }
+        draw(c, floor, hall, next);
+      }
+      id = requestAnimationFrame(frame);
+    };
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("keyup", release);
+    window.addEventListener("blur", clear);
+    document.addEventListener("visibilitychange", clear);
+    el.addEventListener("pointerdown", tap);
+    id = requestAnimationFrame(frame);
+    return () => {
+      cancelAnimationFrame(id);
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("keyup", release);
+      window.removeEventListener("blur", clear);
+      document.removeEventListener("visibilitychange", clear);
+      el.removeEventListener("pointerdown", tap);
+    };
+  }, [session, running]);
+
+  if (game.ending) return <Ending game={game} replay={replay}/>;
+  return <main className="play">
+    <header className="hud">
+      <div className="time"><Icon name="clock"/>{clock(game.minute)}</div>
+      <div className="battery" aria-label={`Social battery ${game.battery}`}>
+        <span>Social battery</span><meter min="0" max={settings.battery} low={25} high={60} optimum={100} value={game.battery}/>
+        <b>{game.battery}</b>
+      </div>
+      <button onClick={() => { session.keys.clear(); truth.current?.showModal(); }}><Icon name="card"/>Truth card <kbd>T</kbd></button>
+      <button className="call" onClick={() => send({ type: "phone" })}
+        disabled={!game.active || !game.calls || game.active.who === "bua"}
+        title="Leave this conversation for free. All sight cones grow by 25%.">
+        <Icon name="phone"/>{game.calls ? "Fake call" : "Call used"} <kbd>F</kbd></button>
+    </header>
+    <div className="play-area">
+      <div className="arena">
+        <div className="hall">
+          <canvas width={width} height={height} ref={canvas} aria-label="Wedding hall. Move with arrow keys, WASD or tap to walk right to Dadi."/>
+        </div>
+        {game.active ? <Conversation key={game.active.who + game.active.turns} game={game}
+          choose={reply => send({ type: "reply", reply })}/> :
+          <div className="instructions"><strong>{status}</strong><Feedback game={game}/></div>}
+      </div>
+      <Group game={game}/>
+    </div>
+    <Controls/>
+    <TruthDialog dialog={truth}/>
+  </main>;
+}
+
+function TruthDialog({ dialog }: { dialog: RefObject<HTMLDialogElement | null> }) {
+  return <dialog ref={dialog} aria-label="Your truth card">
+    <Truth/>
+    <button aria-label="Close truth card" onClick={() => dialog.current?.close()}><Icon name="close"/></button>
+  </dialog>;
+}
+
+export default function Wedding() {
+  const [initial, setInitial] = useState<Game | null>(null);
+  return initial ? <Playing initial={initial} replay={() => setInitial(null)}/> :
+    <Welcome enter={name => setInitial(newGame(name))}/>;
+}

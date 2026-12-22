@@ -46,7 +46,7 @@ it("slides along an obstacle and moves consistently at different frame rates", (
   h.player = { x: 170, y: 140 };
   advance(h, alone(), { x: 1, y: 1 }, 0.2);
   expect(h.player.x).toBe(170);
-  expect(h.player.y).toBeGreaterThan(160);
+  expect(h.player.y).toBeCloseTo(140 + settings.playerSpeed * 0.2 / Math.sqrt(2));
   const move = (fps: number) => {
     const hall = newHall();
     for (let i = 0; i < fps; i++) advance(hall, alone(), { x: 1, y: 0 }, 1 / fps);

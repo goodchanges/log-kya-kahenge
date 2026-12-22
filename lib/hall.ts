@@ -167,7 +167,7 @@ function simulate(hall: Hall, game: Game, direction: Point, dt: number): Game {
     if (hall.pursuing === g) {
       if (!g.path.length) g.path = route(g, p);
       const gap = distance(g, p);
-      const speed = greeting ? (131 - 46) / settings.greetingSeconds : settings.approachSpeed;
+      const speed = greeting ? (distance(g.ends[0], p) - 46) / settings.greetingSeconds : settings.approachSpeed;
       if (gap <= 46 && clear(g, p)) {
         hall.pursuing = null;
         g.path = [];

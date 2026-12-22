@@ -19,9 +19,9 @@ export const settings = {
   expandedSight: 1.25,
   graceSeconds: 3,
   greetingSeconds: 2.3,
-  playerSpeed: 174,
+  playerSpeed: 130,
   patrolSpeed: 37,
-  approachSpeed: 135,
+  approachSpeed: 115,
   sight: 142,
   halfAngle: Math.PI / 5,
 } as const;
@@ -108,11 +108,13 @@ function startRegular(game: Game, who: Regular): Game {
 
 function startBua(game: Game): Game {
   const battery = Math.max(0, game.battery - game.lies.length * settings.buaPenalty);
-  const topic = topics.find(t => !game.closed.includes(t)) ?? "family";
+  const incoming = game.rumours.findLast(r => r.to === "bua");
+  const heard = incoming && !game.closed.includes(incoming.topic) ? incoming : undefined;
+  const topic = heard?.topic ?? topics.find(t => !game.closed.includes(t)) ?? "family";
   return {
     ...game, battery, readOut: [...game.lies], feedback: null,
     ending: battery ? null : "battery",
-    active: battery ? { who: "bua", topic, turns: 0, question: scripts[topic].opening } : null,
+    active: battery ? { who: "bua", topic, turns: 0, question: heard?.nextOpening ?? scripts[topic].opening } : null,
   };
 }
 
