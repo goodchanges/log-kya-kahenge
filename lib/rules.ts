@@ -1,0 +1,200 @@
+import {
+  bua, friendly, order, phone, relatives, scripts, topics,
+  type Gossip, type Regular, type Reply, type Speaker, type Subject,
+} from "./relatives";
+
+export const settings = {
+  battery: 100,
+  startMinute: 20 * 60,
+  closeMinute: 22 * 60,
+  secondsPerMinute: 3,
+  conversationMinutes: 10,
+  replyLimit: 2,
+  calls: 1,
+  cost: { joke: 5, deflect: 5, honest: 10, lie: 0, rude: 20, nonsense: 5 },
+  repeat: 15,
+  comeClean: 15,
+  contradiction: 15,
+  buaPenalty: 25,
+  expandedSight: 1.25,
+  graceSeconds: 3,
+  greetingSeconds: 2.3,
+  playerSpeed: 174,
+  patrolSpeed: 37,
+  approachSpeed: 135,
+  sight: 142,
+  halfAngle: Math.PI / 5,
+} as const;
+
+export interface Lie { topic: Subject; claim: string }
+interface Exchange extends Reply {
+  who: Speaker;
+  topic: Subject;
+  cost: number;
+  reason: string;
+}
+interface Rumour extends Gossip {
+  who: Speaker;
+  topic: Subject;
+  to: Speaker | null;
+  said: string[];
+}
+interface Conversation {
+  who: Speaker;
+  topic: Subject;
+  question: string;
+  turns: number;
+  heard?: string;
+}
+
+export interface Game {
+  name: string;
+  battery: number;
+  minute: number;
+  calls: number;
+  grace: number;
+  met: Regular[];
+  closed: Subject[];
+  lies: Lie[];
+  readOut: Lie[];
+  replies: Exchange[];
+  rumours: Rumour[];
+  active: Conversation | null;
+  passedBua: boolean;
+  ending: "clock" | "battery" | "food" | null;
+  feedback: { who: Speaker; effect: string; text: string } | null;
+}
+
+export type GameEvent =
+  | { type: "time"; seconds: number }
+  | { type: "start"; who: Regular }
+  | { type: "reply"; reply: Reply }
+  | { type: "phone" }
+  | { type: "bua" }
+  | { type: "food" }
+  | { type: "reset"; name?: string };
+
+export function newGame(name = ""): Game {
+  return {
+    name: name.trim() || "Beta", battery: settings.battery, minute: settings.startMinute,
+    calls: settings.calls, grace: 0, met: [], closed: [], lies: [], readOut: [],
+    replies: [], rumours: [], active: null, passedBua: false, ending: null, feedback: null,
+  };
+}
+
+export function clock(minute: number) {
+  return (Math.floor(minute / 60) % 12 || 12) + ":" +
+    String(Math.floor(minute) % 60).padStart(2, "0") + " PM";
+}
+
+export function sightMultiplier(game: Game) {
+  return game.calls < settings.calls ? settings.expandedSight : 1;
+}
+
+function startRegular(game: Game, who: Regular): Game {
+  if (game.met.includes(who) || game.grace > 0) return game;
+  const met = [...game.met, who];
+  const own = relatives[who].topic;
+  const incoming = game.rumours.findLast(r => r.to === who);
+  const open = topics.filter(t => !game.closed.includes(t));
+  const heard = incoming && !game.closed.includes(incoming.topic) ? incoming : undefined;
+  const topic = heard?.topic ?? (open.includes(own) ? own : open[0]);
+  if (!topic) {
+    return { ...game, met, grace: settings.graceSeconds, feedback: { who, text: friendly, effect: "No cost" } };
+  }
+  const question = relatives[who].intro + " " + (heard?.nextOpening ?? scripts[topic].opening);
+  return { ...game, met, feedback: null, active: { who, topic, turns: 0, question, heard: heard?.rumour } };
+}
+
+function startBua(game: Game): Game {
+  const battery = Math.max(0, game.battery - game.lies.length * settings.buaPenalty);
+  const topic = topics.find(t => !game.closed.includes(t)) ?? "family";
+  return {
+    ...game, battery, readOut: [...game.lies], feedback: null,
+    ending: battery ? null : "battery",
+    active: battery ? { who: "bua", topic, turns: 0, question: scripts[topic].opening } : null,
+  };
+}
+
+function price(game: Game, topic: Subject, reply: Reply): [number, string] {
+  const { tactic } = reply;
+  if (game.active?.who === "bua" && tactic === "lie") return [settings.buaPenalty, "Bua ji"];
+  if (tactic === "honest" && game.lies.some(lie => lie.topic === topic))
+    return [settings.comeClean, "Coming clean"];
+  if (tactic === "lie" && reply.contradiction) return [settings.contradiction, "Contradiction"];
+  if (["joke", "deflect", "honest"].includes(tactic) && tactic === game.replies.at(-1)?.tactic)
+    return [settings.repeat, "Repeat"];
+  return [settings.cost[tactic], ""];
+}
+
+function finish(game: Game, convo: Conversation, gossip: Gossip, called = false): Game {
+  const { who, topic } = convo;
+  const isBua = who === "bua";
+  const said = game.replies.filter(r => r.who === who).map(r => r.line);
+  if (called) said.push(phone.line);
+  const to = isBua ? null : order.find(person => !game.met.includes(person)) ?? "bua";
+  const post: Rumour = { who, topic, said, to, rumour: gossip.rumour, nextOpening: gossip.nextOpening };
+  const minute = Math.min(settings.closeMinute,
+    game.minute + (isBua ? 0 : settings.conversationMinutes));
+  return {
+    ...game, active: null, minute, grace: settings.graceSeconds,
+    passedBua: isBua && game.battery > 0,
+    rumours: [...game.rumours, post],
+    ending: !game.battery ? "battery" : minute >= settings.closeMinute ? "clock" : null,
+  };
+}
+
+function answer(game: Game, convo: Conversation, reply: Reply): Game {
+  const { who, topic, turns } = convo;
+  const { tactic, claim } = reply;
+  const [cost, reason] = price(game, topic, reply);
+  const battery = Math.max(0, game.battery - cost);
+  const printed = tactic[0].toUpperCase() + tactic.slice(1);
+  const effect = printed + ": battery " + (cost ? "−" + cost : "±0") + (reason ? " · " + reason : "");
+  const isBua = who === "bua";
+  const accepted = ["honest", "joke", "deflect"].includes(tactic);
+  const done = !battery || (isBua ? accepted :
+    turns + 1 >= settings.replyLimit || ["lie", "honest", "rude"].includes(tactic));
+  const text = isBua ? (accepted ? bua.aside : bua.retry) : reply.response;
+  const updated: Game = {
+    ...game, battery,
+    replies: [...game.replies, { ...reply, cost, reason, topic, who }],
+    closed: tactic === "honest" && topic !== "family" ? [...game.closed, topic] : game.closed,
+    lies: tactic === "lie" ? [...game.lies, { topic, claim }] :
+      tactic === "honest" ? game.lies.filter(lie => lie.topic !== topic) : game.lies,
+    feedback: { who, effect, text },
+  };
+  if (done) return finish(updated, convo, reply);
+  const question = isBua ? convo.question : scripts[topic].followUp;
+  return { ...updated, active: { who, topic, question, turns: turns + 1 } };
+}
+
+export function reduceGame(game: Game, event: GameEvent): Game {
+  if (event.type === "reset") return newGame(event.name);
+  if (game.ending) return game;
+  if (event.type === "food") return game.passedBua ? { ...game, ending: "food" } : game;
+  if (game.passedBua) return game;
+  if (game.active) {
+    if (event.type === "reply") return answer(game, game.active, event.reply);
+    if (event.type === "phone" && game.calls && game.active.who !== "bua") {
+      return finish({
+        ...game, calls: game.calls - 1,
+        feedback: { who: game.active.who, effect: "Fake call · sight +25%", text: phone.response },
+      }, game.active, phone, true);
+    }
+    return game; // All walking time is paused, including any fraction of a minute.
+  }
+  switch (event.type) {
+    case "time": {
+      if (!Number.isFinite(event.seconds) || event.seconds <= 0) return game;
+      const minute = Math.min(settings.closeMinute, game.minute + event.seconds / settings.secondsPerMinute);
+      return {
+        ...game, minute, grace: Math.max(0, game.grace - event.seconds),
+        ending: minute >= settings.closeMinute ? "clock" : null,
+      };
+    }
+    case "start": return startRegular(game, event.who);
+    case "bua": return startBua(game);
+    default: return game;
+  }
+}
