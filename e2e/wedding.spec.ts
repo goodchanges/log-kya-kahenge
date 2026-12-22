@@ -21,6 +21,20 @@ test.afterEach(async ({ page }) => {
 
 const choices = (page: Page) => page.locator(".choices button");
 const conversation = (page: Page) => page.getByRole("region", { name: "Conversation" });
+const lastWord = (page: Page) => page.getByRole("region", { name: "Last word" });
+
+async function proceed(page: Page, touch = false) {
+  const panel = lastWord(page);
+  await expect(panel).toBeVisible();
+  await expect(panel.locator("h2")).not.toBeEmpty();
+  await expect(panel.locator(".last-post p")).not.toBeEmpty();
+  const button = panel.getByRole("button", { name: "Continue" });
+  await expect(button).toBeInViewport();
+  if (touch) await button.tap();
+  else await page.keyboard.press("Enter");
+  await expect(panel).toHaveCount(0);
+}
+
 const speaker = (page: Page) => page.locator(".speaker span");
 const honest = /Three rejections|It’s 7.1|single and not|still deciding|plans private/;
 
@@ -77,6 +91,7 @@ async function win(page: Page, touch = false) {
     if (touch) await choices(page).filter({ hasText: honest }).tap();
     else await keyChoice(page, honest);
     await expect(page.getByRole("status")).toContainText("Honest: battery");
+    await proceed(page, touch);
     if (i === 0) {
       await page.clock.fastForward(105000);
       await expect(page.locator(".food-time")).toHaveText("Food is open!");
@@ -117,6 +132,7 @@ test("lies cost battery at Bua ji and repeated lies send you home", async ({ pag
   for (let i = 0; i < 4; i++) {
     if (await speaker(page).innerText() === "Bua ji") break;
     await choices(page).filter({ hasText: /final interview|9.8|engaged|scholarship/ }).click();
+    await proceed(page);
     if (i === 0) {
       await page.keyboard.down("s");
       await page.clock.runFor(2100);
@@ -136,6 +152,7 @@ test("lies cost battery at Bua ji and repeated lies send you home", async ({ pag
   for (let i = 0; i < 4 && await conversation(page).count(); i++) {
     await choices(page).filter({ hasText: /final interview|9.8|engaged|scholarship/ }).click();
   }
+  await proceed(page);
   await expect(page.getByRole("heading", { name: /stomach ache/ })).toBeVisible();
   await expect(page.locator(".final-stats")).toContainText("Battery left 0");
 });
@@ -148,6 +165,8 @@ test("joke, fake call, visibility pause, and closing time", async ({ page }) => 
   await expect(page.getByRole("status")).toContainText("Joke: battery −5");
   await page.getByRole("button", { name: /Fake call/ }).click();
   await expect(page.getByRole("log")).toContainText("important call");
+  await expect(page.locator(".time")).toContainText("8:30 PM");
+  await proceed(page);
   await expect(page.locator(".time")).toContainText("8:40 PM");
   await expect(page.getByRole("button", { name: /Call used/ })).toBeDisabled();
   const visibility = async (hidden: boolean) => page.evaluate(value => {
@@ -184,9 +203,35 @@ test.describe("375px touch screen", () => {
   });
 });
 
+test("the final line holds the hall for three seconds, excluding time in a dialog", async ({ page }) => {
+  await greet(page);
+  await keyChoice(page, honest);
+  const panel = lastWord(page);
+  await expect(panel.locator("h2")).toContainText("Keep trying.");
+  await expect(panel.locator(".last-post p")).toContainText("Three companies");
+  await expect(panel.getByRole("status")).toContainText("Topic closed");
+  const pixels = () => page.locator("canvas").evaluate(el => (el as HTMLCanvasElement).toDataURL());
+  const before = await pixels();
+  await page.keyboard.down("ArrowRight");
+  await page.clock.runFor(2500);
+  await page.keyboard.up("ArrowRight");
+  await page.keyboard.press("t");
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await page.clock.runFor(4000);
+  await page.keyboard.press("Escape");
+  await expect(panel).toBeVisible();
+  await expect(page.locator(".time")).toHaveText("8:30 PM");
+  expect(await pixels() === before).toBe(true);
+  await page.clock.runFor(600);
+  await expect(panel).toHaveCount(0);
+  await expect(page.locator(".time")).toHaveText("8:40 PM");
+  await expect(page.getByText(/Safe for 3s/)).toBeVisible();
+});
+
 test("the truth card freezes the clock, a moving player and patrolling relatives", async ({ page }) => {
   await greet(page);
   await keyChoice(page, honest);
+  await proceed(page);
   const canvas = page.locator("canvas");
   await canvas.click({ position: { x: 110, y: 100 } });
   await page.clock.runFor(300);
@@ -216,6 +261,7 @@ test("text fields own T, F, reply numbers, WASD and arrows", async ({ page }) =>
   await expect(speaker(page)).toHaveText("Sharma Aunty");
   await expect(page.getByRole("button", { name: /Fake call/ })).toBeEnabled();
   await choices(page).filter({ hasText: honest }).click();
+  await proceed(page);
   const field = page.locator("textarea");
   await field.focus();
   const player = () => page.locator("canvas").evaluate(el => {
@@ -237,6 +283,7 @@ test("an early trip to Bua ji is free and the opening is announced", async ({ pa
   await greet(page);
   for (let i = 0; i < 4; i++) {
     await keyChoice(page, honest);
+    await proceed(page);
     const battery = await page.locator("meter").getAttribute("value");
     await walkRight(page);
     if (!await conversation(page).count()) {
@@ -248,7 +295,10 @@ test("an early trip to Bua ji is free and the opening is announced", async ({ pa
       await page.keyboard.down("ArrowDown");
       await page.clock.runFor(2400);
       await page.keyboard.up("ArrowDown");
-      if (await conversation(page).count()) await keyChoice(page, honest);
+      if (await conversation(page).count()) {
+        await keyChoice(page, honest);
+        await proceed(page);
+      }
       await page.clock.fastForward(76000);
       await expect(page.locator(".food-time")).toHaveText("Food is open!");
       await expect(page.getByText(/Food isn’t ready/)).toHaveCount(0);
@@ -261,6 +311,7 @@ test("an early trip to Bua ji is free and the opening is announced", async ({ pa
 test("Pinky Didi hears Sharma Aunty’s Bangalore rumour on a direct walk", async ({ page }) => {
   await greet(page);
   await keyChoice(page, /final interview/);
+  await proceed(page);
   await expect(page.getByRole("log")).toContainText("got the job in Bangalore");
   await walkRight(page);
   await expect(speaker(page)).toHaveText("Pinky Didi");
@@ -271,7 +322,7 @@ test("Pinky Didi hears Sharma Aunty’s Bangalore rumour on a direct walk", asyn
 const live = {
   mode: "ai", model: "fixture", answer: {
     reply: "Wait until Rohan hears about that.", tactic: "lie", claim: "Joined Google", contradicts: null,
-    rumour: "Sam bought Google <b>today</b>!", nextOpener: "Are you buying a search engine?", mood: "shocked",
+    rumour: "Sam bought Google <b>today</b>!", nextOpener: "Did you buy Google today?", mood: "shocked",
   },
 };
 
@@ -300,6 +351,9 @@ test("real text field, double Enter, plain text and the exact highlighted rumour
   await expect(page.getByRole("button", { name: /Fake call/ })).toBeDisabled();
   release();
   await expect(page.getByRole("status")).toContainText("Lie: free for now. 1 open lie.");
+  await expect(lastWord(page).locator("h2")).toHaveText(live.answer.reply);
+  await expect(lastWord(page).locator(".last-post p")).toHaveText(live.answer.rumour);
+  await lastWord(page).getByRole("button", { name: "Continue" }).click();
   expect(requests).toHaveLength(1);
   expect(requests[0]).toMatchObject({ relative: "sharma", name: "Sam", turn: 1, text: "I work at Google." });
   expect(requests[0]).not.toHaveProperty("truth");
@@ -315,7 +369,7 @@ test("real text field, double Enter, plain text and the exact highlighted rumour
   await expect.poll(() => requests.length).toBe(2);
   expect(requests[1]).toMatchObject({
     relative: "pinky", topic: "job", claims: [{ id: "c1", topic: "job", claim: "Joined Google" }],
-    rumours: [live.answer.rumour],
+    rumours: [live.answer.rumour], heard: true,
   });
 });
 
@@ -334,6 +388,7 @@ test("a model follow-up appears once, then a failed second reply leaves the draf
   await expect(page.getByRole("status")).toContainText("Joke: battery −5");
   await backup(page);
   await choices(page).filter({ hasText: honest }).click();
+  await proceed(page);
   await expect(page.locator("meter")).toHaveAttribute("value", "85");
   await page.keyboard.down("ArrowRight");
   await page.clock.runFor(6600);

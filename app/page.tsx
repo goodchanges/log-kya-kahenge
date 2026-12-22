@@ -198,6 +198,28 @@ function Conversation({ game, choose, submit, waiting }: {
   </section>;
 }
 
+function LastWord({ game, dismiss }: { game: Game; dismiss: () => void }) {
+  const post = game.rumours.at(-1)!;
+  const feedback = game.feedback!;
+  const person = relatives[post.who];
+  const button = useRef<HTMLButtonElement>(null);
+  useEffect(() => { button.current?.focus({ preventScroll: true }); }, []);
+
+  return <section className="conversation closing paper" aria-label="Last word" aria-live="polite">
+    <div className="speaker">
+      <span style={{ color: person.color }}>{person.name}</span>
+      <small>Clock paused</small>
+    </div>
+    <h2>{personalize(feedback.text, game.name)}</h2>
+    <strong className="closing-cost" role="status">{feedback.effect}</strong>
+    <div className="last-post">
+      <div><Icon name="chat"/>{person.name} in the Family Group</div>
+      <p>{personalize(post.rumour, game.name)}</p>
+    </div>
+    <button ref={button} className="primary" onClick={dismiss}>Continue <Icon name="arrow"/></button>
+  </section>;
+}
+
 function Group({ game }: { game: Game }) {
   const list = useRef<HTMLDivElement>(null);
   useEffect(() => {
@@ -221,17 +243,27 @@ type Session = {
   game: Game;
   hall: ReturnType<typeof newHall>;
   keys: Set<string>;
+  closingLeft: number;
 };
 
 function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
-  const [session] = useState<Session>(() => ({ game: initial, hall: newHall(), keys: new Set() }));
+  const [session] = useState<Session>(() => ({ game: initial, hall: newHall(), keys: new Set(), closingLeft: 0 }));
   const [game, setGame] = useState(initial);
   const canvas = useRef<HTMLCanvasElement>(null);
   const truth = useRef<HTMLDialogElement>(null);
   const [status, setStatus] = useState("");
   const pending = useRef<AbortController | null>(null);
   const [waiting, setWaiting] = useState(false);
-  const running = !game.ending;
+  // The reducer has resolved the turn. Show the last line before resuming
+  // the hall or revealing a terminal result, including the time charge.
+  const [closingMinute, setClosingMinute] = useState<number | null>(null);
+  const running = !game.ending || closingMinute !== null;
+
+  function dismiss() {
+    session.keys.clear();
+    session.closingLeft = 0;
+    setClosingMinute(null);
+  }
 
   useEffect(() => () => pending.current?.abort(), []);
 
@@ -264,9 +296,14 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
   }
 
   function send(event: GameEvent) {
-    if (event.type === "phone" && pending.current) return;
+    if (session.closingLeft || (event.type === "phone" && pending.current)) return;
     session.keys.clear();
-    session.game = reduceGame(session.game, event);
+    const before = session.game;
+    session.game = reduceGame(before, event);
+    if (before.active && !session.game.active && session.game.rumours.length > before.rumours.length) {
+      session.closingLeft = settings.closingSeconds;
+      setClosingMinute(before.minute);
+    }
     setGame(session.game);
   }
 
@@ -289,6 +326,13 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
       if (ignoreShortcut(e)) return;
       const key = e.key.toLowerCase();
       if (key === "t" && !e.repeat) { clear(); dialog.showModal(); return; }
+      if (session.closingLeft) {
+        if (key === "enter") {
+          e.preventDefault();
+          if (!e.repeat) dismiss();
+        }
+        return;
+      }
       if (key === "f" && !e.repeat) { send({ type: "phone" }); return; }
       if (key.startsWith("arrow") || ["a", "d", "s", "w"].includes(key)) {
         e.preventDefault();
@@ -298,7 +342,7 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
     const release = (e: KeyboardEvent) => keys.delete(e.key.toLowerCase());
     const down = (dir: string, key: string) => Number(keys.has("arrow" + dir) || keys.has(key));
     const tap = (e: PointerEvent) => {
-      if (dialogOpen() || session.game.active || hall.pursuing || !session.game.met.length || !e.isPrimary) return;
+      if (dialogOpen() || session.closingLeft || session.game.active || hall.pursuing || !session.game.met.length || !e.isPrimary) return;
       const rect = el.getBoundingClientRect();
       hall.path = route(hall.player, {
         x: (e.clientX - rect.left) * width / rect.width,
@@ -308,7 +352,10 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
     const frame = (now: number) => {
       const dt = Math.max(0, now - last) / 1000;
       last = now;
-      if (!document.hidden && !dialogOpen()) {
+      if (!document.hidden && !dialogOpen() && session.closingLeft) {
+        session.closingLeft -= dt;
+        if (session.closingLeft <= 0) dismiss();
+      } else if (!document.hidden && !dialogOpen()) {
         const prev = session.game;
         const dir = { x: down("right", "d") - down("left", "a"), y: down("down", "s") - down("up", "w") };
         const next = advance(hall, prev, dir, dt);
@@ -351,13 +398,14 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
     };
   }, [session, running]);
 
-  if (game.ending) return <Ending game={game} replay={replay}/>;
+  if (!running) return <Ending game={game} replay={replay}/>;
+  const shownMinute = closingMinute ?? game.minute;
   return <main className="play">
     <header className="hud">
       <div className="clock-area">
-        <div className="time"><Icon name="clock"/>{clock(game.minute)}</div>
-        <span className="food-time" aria-live="polite" aria-atomic="true" data-open={game.minute >= settings.openMinute}>
-          {game.minute >= settings.openMinute ? "Food is open!" : "Food opens " + clock(settings.openMinute)}
+        <div className="time"><Icon name="clock"/>{clock(shownMinute)}</div>
+        <span className="food-time" aria-live="polite" aria-atomic="true" data-open={shownMinute >= settings.openMinute}>
+          {shownMinute >= settings.openMinute ? "Food is open!" : "Food opens " + clock(settings.openMinute)}
         </span>
       </div>
       <div className="battery" aria-label={`Social battery ${game.battery}`}>
@@ -375,9 +423,11 @@ function Playing({ initial, replay }: { initial: Game; replay: () => void }) {
         <div className="hall">
           <canvas width={width} height={height} ref={canvas} aria-label="Wedding hall. Move with arrow keys, WASD or tap to walk right to Dadi."/>
         </div>
-        {game.active ? <Conversation key={game.active.who} game={game} submit={submit} waiting={waiting}
+        {closingMinute !== null ? <LastWord game={game} dismiss={dismiss}/> : game.active ? <Conversation key={game.active.who} game={game} submit={submit} waiting={waiting}
           choose={reply => send({ type: "reply", reply })}/> :
-          <div className="instructions"><strong>{status}</strong><Feedback game={game}/></div>}
+          <div className="instructions"><strong>{status}</strong>
+            {game.feedback && (game.feedback.text === bua.early || game.feedback.effect === "No cost") && <Feedback game={game}/>}
+          </div>}
       </div>
       <Group game={game}/>
     </div>
